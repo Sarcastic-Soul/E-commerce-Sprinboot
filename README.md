@@ -1,45 +1,38 @@
-<div align="center">
+# BrutShop
 
-# 🛒 BrutShop
+A neo-brutalist online store with Razorpay checkout, built with Spring Boot and React.
 
-**Neo-brutalist full-stack e-commerce** — React 19 + Spring Boot 4, deployed on Vercel.
+[Live app](https://brutshop.vercel.app/) · [Demo video](https://youtu.be/o3MAQWqXyqA) · [API docs](https://brutshop.vercel.app/swagger-ui/index.html)
 
-[![CI/CD](https://img.shields.io/github/actions/workflow/status/Sarcastic-Soul/E-commerce-Sprinboot/deploy.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI%2FCD)](https://github.com/Sarcastic-Soul/E-commerce-Sprinboot/actions/workflows/deploy.yml)
-[![Live Demo](https://img.shields.io/badge/demo-live-success?style=flat-square&logo=vercel&logoColor=white)](https://brutshop.vercel.app/)
-[![API Docs](https://img.shields.io/badge/API-Swagger-85EA2D?style=flat-square&logo=swagger&logoColor=black)](https://brutshop.vercel.app/swagger-ui/index.html)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![CI](https://github.com/Sarcastic-Soul/E-commerce-Sprinboot/actions/workflows/ci.yml/badge.svg)](https://github.com/Sarcastic-Soul/E-commerce-Sprinboot/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-![Java](https://img.shields.io/badge/Java-25-ED8B00?style=flat-square&logo=openjdk&logoColor=white)
-![Spring Boot](https://img.shields.io/badge/Spring_Boot-4.1-6DB33F?style=flat-square&logo=springboot&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
+![BrutShop, a neo-brutalist online store, showing its product grid and cart](docs/cover.png)
 
-### [🔗 Live App](https://brutshop.vercel.app/) · [📖 API Docs](https://brutshop.vercel.app/swagger-ui/index.html) · [📺 Demo Video](https://youtu.be/o3MAQWqXyqA)
+## Try it
 
-JWT auth with refresh tokens · role-based access · Razorpay checkout · wishlist & restock notifications · in-memory caching · rate limiting · admin analytics
-
-![Preview](./Screenshot.png)
-
-</div>
-
-> ⚠️ **Free-tier hosting** — the server sleeps when idle. First visit takes **2–5 minutes** to wake up. Watch the [demo video](https://youtu.be/o3MAQWqXyqA) if you'd rather not wait.
-
-### 🔑 Demo Accounts
+The login page has one-click buttons for both demo accounts. Payments run in Razorpay test mode.
 
 | Role | Username | Password |
 |---|---|---|
 | Standard user | `user` | `user123` |
 | Admin | `admin` | `admin123` |
 
-💡 The login page has **one-click buttons** for both — no typing required.
+The site runs on free hosting and the backend sleeps when idle, so the first request can take a few seconds.
 
----
+## Demo video
 
-## 🏛 Architecture
+[Watch on YouTube](https://youtu.be/o3MAQWqXyqA). It was recorded before the move to Vercel and some screens have changed since.
+
+## Why it is interesting
+
+- **Two buyers cannot buy the last item.** Stock is reserved with one conditional `UPDATE` when the order is placed, and released if it is not paid within 30 minutes.
+- **Payments are checked on the server** by verifying the Razorpay signature.
+- **Designed for serverless.** Login limits are counted in PostgreSQL so all instances share them, and the container ships a JVM AOT cache to start faster.
+- **Secure sessions.** Short-lived JWTs and database-backed refresh tokens in httpOnly cookies, with role checks on the server.
+- **114 tests** across services and endpoint authorization.
+
+## How it works
 
 ```mermaid
 graph TD
@@ -57,80 +50,71 @@ graph TD
 
     Repositories --> Database[(PostgreSQL Database)]
 ```
-- On Vercel the static frontend and the Spring Boot container run as two services in one project. The root `Dockerfile` can still bundle React into the JAR as **one artifact** for self-hosting.
-- React compiles into the Spring Boot JAR at build time → **one deployable artifact**.
-- Vite proxies `/api` to `localhost:8080` in dev — no CORS setup needed locally.
 
----
+On Vercel the static frontend and the Spring Boot container run as two services in one project. The root `Dockerfile` can also build React into the JAR for self-hosting. In development Vite proxies `/api` to `localhost:8080`, so no CORS setup is needed.
 
-## 🔧 Tech Stack
+## Quick start
 
-| Layer | Technologies |
-|---|---|
-| **Frontend** | React 19 + TypeScript 7 (Vite 8), TanStack Query, React Router 8, Tailwind CSS 4, Axios, Recharts, Phosphor Icons, Sonner, oxlint |
-| **Backend** | Spring Boot 4.1 (Java 25), Spring Security + JWT, Spring Data JPA, Bucket4j |
-| **Data** | PostgreSQL (Neon in prod: data, refresh tokens, login rate limits), Caffeine (in-memory catalog cache) |
-| **Integrations** | Razorpay (payments, test mode), Cloudinary (image hosting) |
-| **Testing** | JUnit 5, Mockito, Spring Security Test |
-| **DevOps** | Docker (multi-stage), Vercel (static + container services), GitHub Actions |
-
----
-
-## ✨ Features
-
-**🔐 Auth & Security**
-- Short-lived JWT access tokens + Postgres-backed refresh tokens.
-- Role-based route protection (`ADMIN` / `USER`), enforced client- and server-side.
-- Per-user ownership checks on carts and notifications.
-- IP-based rate limiting (30 req/min) on public endpoints.
-
-**🛍 Products & Discovery**
-- Server-side pagination, debounced search, cached catalog reads (Caffeine, 60s).
-- Filter drawer: category, price range, availability, sorting.
-- Wishlist with instant UI updates.
-
-**🛒 Cart & Orders**
-- Sliding cart drawer with live badge count.
-- Razorpay checkout with server-side signature verification.
-- Stock deducts only after payment is verified, from the order snapshot.
-- Order history: `PENDING` · `COMPLETED` · `REJECTED`.
-
-**🔔 Notifications**
-- Restocking a product from `0` → `≥1` notifies everyone who wishlisted it.
-
-**📊 Admin Dashboard**
-- Totals for users, products, orders, revenue, out-of-stock items.
-- Recharts line chart of order trends over time.
-
----
-
-## 💻 Local Setup
-
-**Prerequisites:** Java 25 · Node 22.22+ · pnpm · PostgreSQL (database `brutshop`)
+You need Java 25, Maven, Node 22.22 or newer, pnpm and PostgreSQL with a database called `brutshop` (the `dev` profile logs in as `postgres` / `postgres`).
 
 ```bash
-# 1. Backend → localhost:8080
-cp backend/secrets.properties.example backend/secrets.properties    # optional, see below
-cd backend && ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
+git clone https://github.com/Sarcastic-Soul/E-commerce-Sprinboot.git
+cd E-commerce-Sprinboot
 
-# 2. Frontend → localhost:3000
+# 1. Backend on localhost:8080
+cp backend/secrets.properties.example backend/secrets.properties    # optional
+cd backend && mvn spring-boot:run -Dspring-boot.run.profiles=dev
+
+# 2. Frontend on localhost:3000 (second terminal, from the repo root)
 cd frontend && pnpm install && pnpm dev
 ```
 
-- `-Dspring-boot.run.profiles=dev` is **required** — the app defaults to `prod`.
-- Starts fine with blank secrets; only image upload and checkout are affected.
-- `DevSeeder` seeds the demo accounts and 15 sample products on first boot.
+- `-Dspring-boot.run.profiles=dev` is **required**.
+- It starts with blank secrets; only image upload and checkout are affected.
+- On first boot the demo accounts and 15 sample products are created.
 
----
+## Features
 
-## 🔑 Environment Variables
+**Accounts and security**
+- JWT access tokens with refresh tokens stored in PostgreSQL
+- `ADMIN` and `USER` roles, enforced on client and server
+- Ownership checks on carts and notifications
+- Rate limits per IP: 10 per minute on login and signup, 120 per minute on the catalog
+
+**Products**
+- Server-side pagination, debounced search and cached catalog reads (Caffeine, 60s)
+- Filters for category, price range and availability, plus sorting
+- Wishlist and product reviews
+
+**Cart and orders**
+- Sliding cart drawer with a live count
+- Saved addresses and coupon codes (try `WELCOME10`)
+- Razorpay checkout
+- Order tracking from `PENDING` to `PAID`, `SHIPPED` and `DELIVERED`, with cancellation
+
+**Notifications and admin**
+- Restocking a sold-out product notifies everyone who wishlisted it
+- Admin dashboard with totals and order charts
+
+## Tech stack
+
+| Layer | Technologies |
+|---|---|
+| **Frontend** | React 19, TypeScript 7, Vite 8, TanStack Query, React Router 8, Tailwind CSS 4, Axios, Recharts, Phosphor Icons, Sonner, oxlint |
+| **Backend** | Spring Boot 4.1 (Java 25), Spring Security with JWT, Spring Data JPA, Bucket4j |
+| **Data** | PostgreSQL (Neon in production), Caffeine (in-memory catalog cache) |
+| **Integrations** | Razorpay (payments, test mode), Cloudinary (image hosting) |
+| **Testing** | JUnit 5, Mockito, Spring Security Test |
+| **DevOps** | Docker (multi-stage), Vercel, GitHub Actions |
+
+## Environment variables
 
 Local values live in `backend/secrets.properties` (gitignored + dockerignored); production uses real env vars on Vercel. **Env vars override the file.**
 
 | Variable | Scope | Purpose |
 |---|---|---|
-| `JWT_SECRET` | ⚠️ **Prod required** | Signing key, 32+ chars. Unset → new random key each restart, dropping every session. Generate: `openssl rand -base64 48` |
-| `DB_URL` `DB_USER` `DB_PASS` | Prod | PostgreSQL — dev uses localhost defaults |
+| `JWT_SECRET` | **Required in prod** | Signing key, 32+ chars. If unset, a new random key is made each restart, dropping every session. Generate: `openssl rand -base64 48` |
+| `DB_URL` `DB_USER` `DB_PASS` | Prod | PostgreSQL; dev uses localhost defaults |
 | `SPRING_PROFILES_ACTIVE` | Prod | Set to `prod` |
 | `CLOUDINARY_CLOUD_NAME` `_API_KEY` `_API_SECRET` | Optional | Image upload |
 | `RAZORPAY_KEY_ID` `_KEY_SECRET` | Optional | Checkout + signature verification. The frontend reads the key ID from `/api/payments/config`, so rotating keys needs no rebuild |
@@ -141,11 +125,7 @@ Local values live in `backend/secrets.properties` (gitignored + dockerignored); 
 | `CRON_SECRET` | Serverless | Enables `GET /api/internal/cleanup` (expire unpaid orders, delete expired refresh tokens and rate-limit rows), which Vercel Cron calls daily with `Authorization: Bearer <secret>` |
 | `PORT` | Optional | Port to listen on (default 8080). Vercel sets it |
 
-**GitHub Actions secrets:** `DOCKER_USERNAME` · `DOCKER_PASSWORD` · `RENDER_DEPLOY_HOOK`
-
----
-
-## 🚀 Deployment
+## Deployment
 
 ### Vercel (current)
 
@@ -177,20 +157,12 @@ Push to `main` and Vercel builds and deploys through its GitHub integration. Pul
 
 The root `Dockerfile` still builds the frontend into the Spring Boot JAR as one image, for any host that runs Docker (it was used for Render before the move to Vercel).
 
----
-
-## 🧪 Tests
+## Tests
 
 ```bash
-cd backend && ./mvnw test
+cd backend && mvn test
 ```
 
-114 tests across services, business logic, and endpoint authorization (JUnit 5 · Mockito · Spring Security Test).
+## License
 
----
-
-<div align="center">
-
-**[MIT](LICENSE)** © [Anish Kumar](https://github.com/Sarcastic-Soul)
-
-</div>
+[MIT](LICENSE) © [Anish Kumar](https://github.com/Sarcastic-Soul)
