@@ -2,7 +2,7 @@
 
 A neo-brutalist online store with Razorpay checkout, built with Spring Boot and React.
 
-[Live app](https://brutshop.vercel.app/) · [Demo video](https://youtu.be/o3MAQWqXyqA) · [API docs](https://brutshop.vercel.app/swagger-ui/index.html)
+[Live app](https://brutshop.vercel.app/) · [Demo video](#demo-video) · [API docs](https://brutshop.vercel.app/swagger-ui/index.html)
 
 [![CI](https://github.com/Sarcastic-Soul/E-commerce-Sprinboot/actions/workflows/ci.yml/badge.svg)](https://github.com/Sarcastic-Soul/E-commerce-Sprinboot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -22,7 +22,7 @@ The site runs on free hosting and the backend sleeps when idle, so the first req
 
 ## Demo video
 
-[Watch on YouTube](https://youtu.be/o3MAQWqXyqA). It was recorded before the move to Vercel and some screens have changed since.
+https://github.com/user-attachments/assets/c6b2bfe3-9f72-48a7-b7c1-e48ace18b262
 
 ## Why it is interesting
 
