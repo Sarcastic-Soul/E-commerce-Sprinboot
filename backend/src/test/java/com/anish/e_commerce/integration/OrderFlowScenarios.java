@@ -11,7 +11,9 @@ import com.anish.e_commerce.job.Job;
 import com.anish.e_commerce.job.JobRunner;
 import com.anish.e_commerce.dto.OrderResponse;
 import com.anish.e_commerce.dto.PlaceOrderRequest;
+import com.anish.e_commerce.dto.RushResult;
 import com.anish.e_commerce.exception.BusinessException;
+import com.anish.e_commerce.exception.BusyException;
 import com.anish.e_commerce.exception.PaymentGatewayException;
 import com.anish.e_commerce.model.*;
 import com.anish.e_commerce.repo.*;
@@ -20,6 +22,7 @@ import com.anish.e_commerce.service.PaymentService;
 import com.anish.e_commerce.service.ProductService;
 import com.anish.e_commerce.service.RefreshTokenService;
 import com.anish.e_commerce.service.RefundService;
+import com.anish.e_commerce.service.RushService;
 import com.razorpay.RazorpayException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -71,6 +74,7 @@ abstract class OrderFlowScenarios {
     @Autowired JdbcTemplate jdbc;
     @Autowired JobRunner jobRunner;
     @Autowired SharedRateLimiter rateLimiter;
+    @Autowired RushService rushService;
 
     @MockitoBean PaymentService paymentService;
 
@@ -244,6 +248,39 @@ abstract class OrderFlowScenarios {
         // The 490 refused buyers left nothing behind.
         assertThat(allOrders(product)).isEqualTo(10);
         assertThat(calledInsideTransaction).isFalse();
+    }
+
+    @Test
+    void theRushDemoSellsExactlyItsTenUnitsAndStaysOutOfTheShop() throws Exception {
+        long productsBefore = productRepo.countByActiveTrue();
+        long ordersBefore = orderRepo.count();
+
+        RushResult result = rushService.run();
+
+        assertThat(result.won()).isEqualTo(10);
+        assertThat(result.refused()).isEqualTo(190);
+        assertThat(result.failed()).isZero();
+        assertThat(result.oversold()).isZero();
+        assertThat(result.stockLeft()).isZero();
+        assertThat(result.answers()).hasSize(200);
+        assertThat(rushService.latest()).contains(result);
+
+        // The shop does not list it, count it or sell it.
+        Product rushProduct = productRepo.findFirstByDemoTrue().orElseThrow();
+        assertThat(productRepo.countByActiveTrue()).isEqualTo(productsBefore);
+        assertThat(productService.searchProducts("Rush Duck")).isEmpty();
+        assertThat(orderRepo.count()).isEqualTo(ordersBefore);
+        Buyer buyer = buyer(rushProduct);
+        assertThatThrownBy(() -> place(buyer)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void onlyOneRushRunsAtATime() throws Exception {
+        List<Object> results = together(List.of(rushService::run, rushService::run, rushService::run));
+
+        assertThat(results).filteredOn(RushResult.class::isInstance).hasSize(1);
+        assertThat(results).filteredOn(BusyException.class::isInstance).hasSize(2);
+        assertThat(rushService.run().won()).as("free again afterwards").isEqualTo(10);
     }
 
     @Test

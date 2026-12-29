@@ -85,6 +85,9 @@ public class SecurityConfig {
                     // Signed by the sender (WebhookController).
                     .requestMatchers(HttpMethod.POST, "/api/webhooks/**")
                     .permitAll()
+                    // The Rush demo, limited in RateLimitFilter and RushService.
+                    .requestMatchers("/api/rush", "/api/rush/latest")
+                    .permitAll()
                     // Catalog reads are public, writes are not. GET only: product
                     // add/update/delete and review writes live under the same paths,
                     // and a method-less permitAll here let anonymous callers reach them.

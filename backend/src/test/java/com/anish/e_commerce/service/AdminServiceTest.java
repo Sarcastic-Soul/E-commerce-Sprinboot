@@ -132,7 +132,7 @@ public class AdminServiceTest {
         );
         when(orderRepo.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(order));
 
-        String csv = adminService.exportOrdersCsv();
+        String csv = adminService.exportOrdersCsv(true);
 
         String[] lines = csv.split("\r\n", 2);
         assertEquals(

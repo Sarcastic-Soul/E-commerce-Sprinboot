@@ -56,7 +56,7 @@ public class ProductController {
         // Missing ids surface as ResourceNotFoundException -> 404
         Product product = productService.getProductById(id);
         // Soft-deleted products are invisible to everyone but admins.
-        if (!product.isActive() && !OrderController.isAdmin(authentication)) {
+        if (!product.isInShop() && !OrderController.isAdmin(authentication)) {
             throw new ResourceNotFoundException("Product not found with id: " + id);
         }
         return ResponseEntity.ok(product);

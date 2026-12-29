@@ -7,6 +7,7 @@ import { queryClient } from "../api/queryClient";
 export interface User {
     username: string;
     role: string | undefined;
+    readOnly: boolean;
 }
 
 interface AuthContextValue {
@@ -22,6 +23,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 const toUser = (data: AuthUser): User => ({
     username: data.username,
     role: Array.isArray(data.roles) ? data.roles[0] : data.roles,
+    readOnly: data.readOnly ?? false,
 });
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {

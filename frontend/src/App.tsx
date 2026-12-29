@@ -1,8 +1,9 @@
 // src/App.tsx
-import { BrowserRouter as Router, Routes, Route } from "react-router";
+import { BrowserRouter as Router, Link, Routes, Route } from "react-router";
 import { useState, useCallback, lazy, Suspense, type ChangeEvent, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
+    ArrowRightIcon as ArrowRight,
     CaretLeftIcon as ChevronLeft,
     CaretRightIcon as ChevronRight,
     IconContext,
@@ -37,6 +38,7 @@ const UpdateProduct = lazy(() => import("./pages/UpdateProductPage"));
 const CheckoutPage = lazy(() => import("./pages/CheckoutPage"));
 const OrderDetailPage = lazy(() => import("./pages/OrderDetailPage"));
 const AccountPage = lazy(() => import("./pages/AccountPage"));
+const RushPage = lazy(() => import("./pages/RushPage"));
 
 const SORT_OPTIONS = [
     { value: "newest", label: "Newest" },
@@ -148,6 +150,13 @@ function InnerApp() {
                         element={
                             <div className="flex flex-col pb-8">
                                 <div className="flex flex-wrap items-center justify-end gap-3 mb-6">
+                                    <Link
+                                        to="/rush"
+                                        className="sm:mr-auto min-h-[44px] inline-flex items-center gap-2 font-black text-lg underline decoration-4 decoration-yellow-400 underline-offset-4 hover:bg-yellow-400 hover:text-black px-1 focus:outline-none focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-rose-500"
+                                    >
+                                        200 buyers, 10 units: watch the rush
+                                        <ArrowRight size={20} aria-hidden="true" />
+                                    </Link>
                                     <label
                                         htmlFor="home-sort"
                                         className="font-black text-sm"
@@ -307,6 +316,7 @@ function InnerApp() {
                             </ProtectedRoute>
                         }
                     />
+                    <Route path="/rush" element={lazyPage(<RushPage />)} />
                     <Route path="/login" element={<LoginPage />} />
                     <Route path="/signup" element={<SignupPage />} />
                     <Route path="*" element={<NotFound />} />

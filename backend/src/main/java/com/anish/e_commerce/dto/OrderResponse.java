@@ -74,6 +74,13 @@ public record OrderResponse(
         }
     }
 
+    public OrderResponse withoutBuyer() {
+        return new OrderResponse(
+            id, status, "hidden", createdAt, paidAt, shippedAt, deliveredAt, cancelledAt,
+            subtotal, discount, totalAmount, couponCode, razorpayOrderId, null, items, canCancel
+        );
+    }
+
     /** Must be called inside a transaction: it walks the lazy items collection. */
     public static OrderResponse from(Order o) {
         BigDecimal total = o.getTotalAmount();

@@ -7,6 +7,7 @@ import type { ProductCategory, ProductPayload } from "../api/types";
 import { errorMessage } from "../utils/format";
 import { queryClient } from "../api/queryClient";
 import { toast } from "sonner";
+import ReadOnlyNotice from "../components/admin/ReadOnlyNotice";
 import { PRODUCT_CATEGORIES } from "../constants/categories";
 import GalleryUploader from "../components/GalleryUploader";
 
@@ -55,7 +56,7 @@ export default function AddProduct() {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        const maxSize = 4 * 1024 * 1024; // 4MB: Vercel caps request bodies at 4.5MB
+        const maxSize = 4 * 1024 * 1024; // 4MB: a Lambda request can be 6MB at most, and the image grows by a third on the way
         const sizeInMB = (file.size / (1024 * 1024)).toFixed(2);
 
         if (file.size > maxSize) {
@@ -137,7 +138,8 @@ export default function AddProduct() {
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="min-h-screen flex flex-col items-center justify-center p-4">
+            <ReadOnlyNotice />
             <form
                 onSubmit={handleSubmit}
                 className="bg-white border-4 border-black rounded-3xl shadow-[8px_8px_0px_0px_black] p-8 w-full max-w-lg space-y-6"

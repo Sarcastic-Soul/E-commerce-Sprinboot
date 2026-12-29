@@ -8,6 +8,7 @@ import StatsOverview from "../components/admin/StatsOverview";
 import AdminOrders from "../components/admin/AdminOrders";
 import LowStockList from "../components/admin/LowStockList";
 import AdminCoupons from "../components/admin/AdminCoupons";
+import ReadOnlyNotice from "../components/admin/ReadOnlyNotice";
 import ExportButtons from "../components/admin/ExportButtons";
 import { focusRing } from "../utils/ui";
 
@@ -64,6 +65,7 @@ export default function AdminDashboard() {
             >
                 <ExportButtons />
             </PageHeader>
+            <ReadOnlyNotice />
 
             {/* The tabs inside take focus (roving tabindex); the tablist itself should not. */}
             {/* oxlint-disable-next-line jsx-a11y/interactive-supports-focus */}

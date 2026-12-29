@@ -13,12 +13,14 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface ProductRepo extends JpaRepository<Product, Integer> {
+    // "demo IS NULL" keeps the Rush demo's product out of the shop and its numbers.
+    @Query("SELECT p FROM Product p WHERE p.active = true AND p.demo IS NULL")
     Page<Product> findByActiveTrue(Pageable pageable);
 
     Optional<Product> findFirstByName(String name);
 
     @Query(
-        "SELECT p FROM Product p WHERE p.active = true " +
+        "SELECT p FROM Product p WHERE p.active = true AND p.demo IS NULL " +
             "AND (:keyword IS NULL OR :keyword = '' OR LOWER(p.name) LIKE LOWER(CONCAT('%', :keyword, '%')) OR LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%'))) " +
             "AND (:category IS NULL OR p.category = :category) " +
             "AND (:minPrice IS NULL OR p.price >= :minPrice) " +
@@ -35,7 +37,7 @@ public interface ProductRepo extends JpaRepository<Product, Integer> {
     );
 
     @Query(
-        "SELECT p FROM Product p WHERE p.active = true AND (" +
+        "SELECT p FROM Product p WHERE p.active = true AND p.demo IS NULL AND (" +
             "LOWER(p.name) LIKE LOWER(CONCAT('%', :keyword, '%')) OR " +
             "LOWER(p.description) LIKE LOWER(CONCAT('%', :keyword, '%')) OR " +
             "LOWER(p.brand) LIKE LOWER(CONCAT('%', :keyword, '%')) OR " +
@@ -46,20 +48,24 @@ public interface ProductRepo extends JpaRepository<Product, Integer> {
         Pageable pageable
     );
 
+    @Query("SELECT COUNT(p) FROM Product p WHERE p.active = true AND p.demo IS NULL")
     long countByActiveTrue();
 
     @Query(
-        "SELECT COUNT(p) FROM Product p WHERE p.active = true AND (p.available = false OR p.quantity = 0)"
+        "SELECT COUNT(p) FROM Product p WHERE p.active = true AND p.demo IS NULL AND (p.available = false OR p.quantity = 0)"
     )
     long countOutOfStock();
 
     @Query(
-        "SELECT p FROM Product p WHERE p.active = true AND p.quantity <= :threshold " +
+        "SELECT p FROM Product p WHERE p.active = true AND p.demo IS NULL AND p.quantity <= :threshold " +
             "ORDER BY p.quantity ASC, p.name ASC"
     )
     List<Product> findLowStock(@Param("threshold") int threshold);
 
+    @Query("SELECT p FROM Product p WHERE p.demo IS NULL ORDER BY p.id")
     List<Product> findAllByOrderByIdAsc();
+
+    Optional<Product> findFirstByDemoTrue();
 
     /**
      * For admin edits: holds the row until commit, so a checkout cannot take stock

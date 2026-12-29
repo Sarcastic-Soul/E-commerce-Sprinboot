@@ -51,9 +51,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
      */
     private static final int AUTH_LIMIT = 10;
     private static final int CATALOG_LIMIT = 120;
+    /** Runs of the Rush demo; each is a few hundred transactions. */
+    private static final int RUSH_LIMIT = 4;
 
     /**
-     * Where the login/signup limit is counted: "memory" (this JVM) or "database".
+     * Where the login/signup and Rush limits are counted: "memory" (this JVM) or "database".
      * Memory is fine for one long-running server. On serverless, instances come and
      * go and several can run at once, each with its own counters, so a brute-force
      * run could spread across them; "database" shares one count. Catalog buckets stay
@@ -64,7 +66,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     /**
      * Header holding the real client IP, set by the platform's edge (our CloudFront
-     * function sets x-real-ip and overwrites any client-supplied value). Blank means fall back to
+     * function sets x-client-ip and overwrites any client-supplied value). Blank means fall back to
      * the last X-Forwarded-For hop.
      */
     private final String clientIpHeader;
@@ -91,7 +93,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     /** Returns true when the request may go ahead. */
     private boolean tryConsume(String scope, String key, int capacity) {
-        if ("auth".equals(scope) && "database".equalsIgnoreCase(authStore)) {
+        if (!"catalog".equals(scope) && "database".equalsIgnoreCase(authStore)) {
             return sharedLimiter.getObject().allow(key, capacity);
         }
         return cache
@@ -140,6 +142,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (path.equals("/api/auth/login") || path.equals("/api/auth/signup")) {
             capacity = AUTH_LIMIT;
             scope = "auth";
+        } else if (path.equals("/api/rush")) {
+            capacity = RUSH_LIMIT;
+            scope = "rush";
         } else if (
             path.equals("/api/products") ||
             path.startsWith("/api/products/") ||

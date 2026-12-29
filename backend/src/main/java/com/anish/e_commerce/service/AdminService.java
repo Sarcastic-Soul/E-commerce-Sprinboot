@@ -70,7 +70,7 @@ public class AdminService {
     }
 
     @Transactional(readOnly = true)
-    public String exportOrdersCsv() {
+    public String exportOrdersCsv(boolean withBuyers) {
         CsvWriter csv = new CsvWriter().row(
             "id", "date", "username", "status", "items",
             "subtotal", "discount", "total", "coupon", "city"
@@ -85,14 +85,14 @@ public class AdminService {
             csv.row(
                 o.getId(),
                 o.getCreatedAt(),
-                o.getUser().getUsername(),
+                withBuyers ? o.getUser().getUsername() : "hidden",
                 o.getStatus(),
                 items,
                 o.getSubtotal() != null ? o.getSubtotal() : total,
                 o.getDiscount() != null ? o.getDiscount() : BigDecimal.ZERO,
                 total,
                 o.getCouponCode(),
-                o.getShippingAddress() != null ? o.getShippingAddress().getCity() : null
+                withBuyers && o.getShippingAddress() != null ? o.getShippingAddress().getCity() : null
             );
         }
         return csv.toString();

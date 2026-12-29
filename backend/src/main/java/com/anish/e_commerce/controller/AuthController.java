@@ -1,5 +1,6 @@
 package com.anish.e_commerce.controller;
 
+import com.anish.e_commerce.config.DemoAccountGuard;
 import com.anish.e_commerce.dto.ApiErrorResponse;
 import com.anish.e_commerce.exception.ResourceNotFoundException;
 import com.anish.e_commerce.jwt.JwtCookieProperties;
@@ -35,6 +36,7 @@ public class AuthController {
     private final JwtUtil jwtUtil;
     private final RefreshTokenService refreshTokenService;
     private final JwtCookieProperties cookieProperties;
+    private final DemoAccountGuard demoAccounts;
 
     @PostMapping("/signup")
     public ResponseEntity<?> signup(
@@ -217,6 +219,8 @@ public class AuthController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("username", username);
         body.put("roles", roles);
+        // The demo admin on the public site: the pages say so before a form is filled in.
+        body.put("readOnly", demoAccounts.isReadOnly(username));
         return body;
     }
 

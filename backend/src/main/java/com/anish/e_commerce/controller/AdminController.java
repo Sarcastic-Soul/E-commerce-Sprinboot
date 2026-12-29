@@ -1,5 +1,6 @@
 package com.anish.e_commerce.controller;
 
+import com.anish.e_commerce.config.DemoAccountGuard;
 import com.anish.e_commerce.dto.AdminStatsResponse;
 import com.anish.e_commerce.dto.OrderResponse;
 import com.anish.e_commerce.dto.OrderStatusUpdateRequest;
@@ -19,6 +20,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -33,6 +35,7 @@ public class AdminController {
 
     private final AdminService adminService;
     private final OrderService orderService;
+    private final DemoAccountGuard demoAccounts;
 
     @GetMapping("/stats")
     public ResponseEntity<AdminStatsResponse> getDashboardStats() {
@@ -43,9 +46,14 @@ public class AdminController {
     public ResponseEntity<Page<OrderResponse>> listOrders(
         @RequestParam(required = false) OrderStatus status,
         @RequestParam(defaultValue = "0") @Min(0) int page,
-        @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size
+        @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+        Authentication authentication
     ) {
-        return ResponseEntity.ok(orderService.listOrders(status, page, size));
+        return ResponseEntity.ok(
+            orderService
+                .listOrders(status, page, size)
+                .map(order -> demoAccounts.visibleTo(authentication, order))
+        );
     }
 
     @PutMapping("/orders/{id}/status")
@@ -64,8 +72,11 @@ public class AdminController {
     }
 
     @GetMapping("/orders/export")
-    public ResponseEntity<byte[]> exportOrders() {
-        return csv("orders.csv", adminService.exportOrdersCsv());
+    public ResponseEntity<byte[]> exportOrders(Authentication authentication) {
+        return csv(
+            "orders.csv",
+            adminService.exportOrdersCsv(!demoAccounts.isReadOnly(authentication))
+        );
     }
 
     @GetMapping("/products/export")

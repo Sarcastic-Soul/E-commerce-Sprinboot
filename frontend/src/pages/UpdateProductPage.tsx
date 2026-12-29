@@ -12,6 +12,7 @@ import LoadingState from '../components/LoadingState';
 import ErrorState from '../components/ErrorState';
 import { errorMessage } from '../utils/format';
 import { productImage } from '../utils/image';
+import ReadOnlyNotice from "../components/admin/ReadOnlyNotice";
 
 // Price and quantity stay strings while the user types; they become numbers on submit.
 interface ProductForm {
@@ -149,7 +150,8 @@ export default function UpdateProduct() {
     if (error) return <ErrorState error={error} />;
 
     return (
-        <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="min-h-screen flex flex-col items-center justify-center p-4">
+            <ReadOnlyNotice />
             <form onSubmit={handleSubmit} className="bg-white border-4 border-black rounded-3xl shadow-[8px_8px_0px_0px_black] p-8 w-full max-w-lg space-y-6">
                 <h1 className="text-3xl font-extrabold text-center mb-6 text-black">Update Product</h1>
 

@@ -132,7 +132,7 @@ public class OrderService {
         BigDecimal subtotal = BigDecimal.ZERO;
         for (CartItem item : cart.getItems()) {
             Product product = item.getProduct();
-            if (!product.isActive()) {
+            if (!product.isInShop()) {
                 throw new BusinessException(product.getName() + " is no longer available");
             }
             OrderItem orderItem = new OrderItem();

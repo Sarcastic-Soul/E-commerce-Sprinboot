@@ -1,5 +1,6 @@
 package com.anish.e_commerce.controller;
 
+import com.anish.e_commerce.config.DemoAccountGuard;
 import com.anish.e_commerce.dto.OrderResponse;
 import com.anish.e_commerce.dto.PlaceOrderRequest;
 import com.anish.e_commerce.exception.BusinessException;
@@ -22,6 +23,7 @@ public class OrderController {
 
     private final OrderService orderService;
     private final OrderExpiryJob orderExpiryJob;
+    private final DemoAccountGuard demoAccounts;
 
     /**
      * The client makes up one Idempotency-Key per checkout and sends the same one if
@@ -62,7 +64,10 @@ public class OrderController {
         Authentication authentication
     ) {
         return ResponseEntity.ok(
-            orderService.getOrder(id, authentication.getName(), isAdmin(authentication))
+            demoAccounts.visibleTo(
+                authentication,
+                orderService.getOrder(id, authentication.getName(), isAdmin(authentication))
+            )
         );
     }
 

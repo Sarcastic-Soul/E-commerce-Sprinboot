@@ -152,6 +152,20 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(response, HttpStatus.CONFLICT);
     }
 
+    @ExceptionHandler(BusyException.class)
+    public ResponseEntity<ApiErrorResponse> handleBusy(
+        BusyException ex,
+        HttpServletRequest request
+    ) {
+        ApiErrorResponse response = buildErrorResponse(
+            HttpStatus.TOO_MANY_REQUESTS,
+            "Too Many Requests",
+            ex.getMessage(),
+            request.getRequestURI()
+        );
+        return new ResponseEntity<>(response, HttpStatus.TOO_MANY_REQUESTS);
+    }
+
     @ExceptionHandler(PaymentGatewayException.class)
     public ResponseEntity<ApiErrorResponse> handlePaymentGateway(
         PaymentGatewayException ex,

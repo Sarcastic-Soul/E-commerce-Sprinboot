@@ -45,6 +45,10 @@ public class Product implements Serializable {
     @Column(nullable = false)
     private boolean soldOut;
 
+    // True for the Rush demo's own product, which the shop hides; otherwise null.
+    @JsonIgnore
+    private Boolean demo;
+
     private String imageUrl;
 
     // Soft delete: order history still points at the row, so it is hidden, not removed.
@@ -69,6 +73,12 @@ public class Product implements Serializable {
     @Column(name = "url", length = 1000)
     @BatchSize(size = 50)
     private List<String> images = new ArrayList<>();
+
+    /** False for deleted products and the Rush demo's. */
+    @JsonIgnore
+    public boolean isInShop() {
+        return active && demo == null;
+    }
 
     /** The original all-args shape, kept for the seeder and tests. */
     public Product(

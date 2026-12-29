@@ -86,6 +86,23 @@ export type DailyOrderStat = Schemas["DailyOrderStat"];
 export interface AuthUser {
     username: string;
     roles: string[] | string;
+    /** The demo admin on the public site: may look, not change. */
+    readOnly?: boolean;
+}
+
+/** GET /rush/latest and POST /rush. */
+export interface RushResult {
+    id: number;
+    startedAt: string;
+    buyers: number;
+    units: number;
+    won: number;
+    refused: number;
+    failed: number;
+    oversold: number;
+    stockLeft: number;
+    durationMs: number;
+    answers: { buyer: number; outcome: "WON" | "REFUSED" | "FAILED"; ms: number }[];
 }
 
 /** GET /payments/config. */

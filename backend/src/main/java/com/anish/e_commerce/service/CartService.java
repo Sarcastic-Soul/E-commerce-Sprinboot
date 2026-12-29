@@ -50,7 +50,7 @@ public class CartService {
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + productId));
 
         // Soft-deleted products stay in the table for order history, not for sale.
-        if (!product.isActive()) {
+        if (!product.isInShop()) {
             throw new BusinessException(product.getName() + " is no longer available.");
         }
 
