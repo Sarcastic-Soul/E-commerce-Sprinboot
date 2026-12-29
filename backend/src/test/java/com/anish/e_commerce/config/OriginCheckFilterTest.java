@@ -2,6 +2,7 @@ package com.anish.e_commerce.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -28,5 +29,24 @@ class OriginCheckFilterTest {
         assertThat(letsThrough("wrong")).isFalse();
         assertThat(letsThrough("")).isFalse();
         assertThat(letsThrough(null)).isFalse();
+    }
+
+    @Test
+    void theAppSeesTheShopsAddressInsteadOfApiGateways() throws Exception {
+        String gateway = "abc.execute-api.ap-south-1.amazonaws.com";
+        var request = new MockHttpServletRequest("GET", "/api/products");
+        request.setServerName(gateway);
+        request.setLocalAddr(null); // as on Lambda
+        request.addHeader(OriginCheckFilter.HEADER, "s3cret");
+        request.addHeader("Forwarded", "by=1.1.1.1;for=2.2.2.2;host=" + gateway + ";proto=https");
+        request.addHeader("X-Forwarded-Host", "shop.example");
+        request.addHeader("X-Forwarded-Proto", "https");
+        request.addHeader("X-Forwarded-Port", "443");
+        var chain = new MockFilterChain();
+
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+
+        var seen = (HttpServletRequest) chain.getRequest();
+        assertThat(seen.getRequestURL()).hasToString("https://shop.example/api/products");
     }
 }

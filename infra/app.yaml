@@ -57,17 +57,18 @@ Globals:
           - Endpoint: !ImportValue
               Fn::Sub: "brutshop-${Stage}-database-endpoint"
         DB_USER: admin
-        # One request at a time per copy, so more connections would sit unused.
-        DB_POOL_SIZE: "2"
+        # One request at a time per copy, so it holds one connection. Only the Rush demo,
+        # which sends 200 buyers at once, opens the rest.
+        DB_POOL_SIZE: "10"
         DB_POOL_MIN_IDLE: "1"
         DDL_AUTO: none
         FLYWAY_ENABLED: "false"
         SEED_ENABLED: "false"
+        DEMO_PROTECTED: "true"
         CACHE_TYPE: none
         APP_SCHEDULING_ENABLED: "false"
         RATE_LIMIT_AUTH_STORE: database
-        CLIENT_IP_HEADER: x-real-ip
-        FORWARD_HEADERS: framework
+        CLIENT_IP_HEADER: x-client-ip
         JWT_COOKIE_SAME_SITE: Lax
         IMAGE_BUCKET: !ImportValue
           Fn::Sub: "brutshop-${Stage}-images"
@@ -282,7 +283,7 @@ Resources:
         function handler(event) {
           var headers = event.request.headers;
           // Overwrites whatever the caller sent under these names.
-          headers["x-real-ip"] = { value: event.viewer.ip };
+          headers["x-client-ip"] = { value: event.viewer.ip };
           headers["x-forwarded-host"] = { value: headers.host.value };
           return event.request;
         }
