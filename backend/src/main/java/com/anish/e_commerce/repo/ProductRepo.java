@@ -5,9 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -65,10 +63,10 @@ public interface ProductRepo extends JpaRepository<Product, Integer> {
 
     /**
      * For admin edits: holds the row until commit, so a checkout cannot take stock
-     * between reading the quantity and writing it back.
+     * between reading the quantity and writing it back. Written out because the lock
+     * Hibernate picks for PostgreSQL (FOR NO KEY UPDATE) does not exist on Aurora DSQL.
      */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT p FROM Product p WHERE p.id = :id")
+    @Query(value = "SELECT * FROM product WHERE id = :id FOR UPDATE", nativeQuery = true)
     Optional<Product> findByIdForUpdate(@Param("id") int id);
 
     /**

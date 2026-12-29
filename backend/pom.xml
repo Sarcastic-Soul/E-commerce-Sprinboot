@@ -87,6 +87,13 @@
 			<artifactId>flyway-database-postgresql</artifactId>
 			<scope>runtime</scope>
 		</dependency>
+		<!-- Lets Flyway work with Aurora DSQL, which has no advisory locks or SET ROLE. -->
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-dsql</artifactId>
+			<version>10.26.5</version>
+			<scope>runtime</scope>
+		</dependency>
 
 		<!-- Real PostgreSQL for the concurrency tests (needs Docker) -->
 		<dependency>

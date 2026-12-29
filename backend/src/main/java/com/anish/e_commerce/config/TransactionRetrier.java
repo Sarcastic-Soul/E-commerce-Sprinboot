@@ -1,9 +1,12 @@
 package com.anish.e_commerce.config;
 
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -21,20 +24,39 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class TransactionRetrier {
 
-    static final int MAX_ATTEMPTS = 10;
+    static final Duration DEFAULT_BUDGET = Duration.ofSeconds(15);
+    static final int MAX_DUPLICATE_KEY_ATTEMPTS = 5;
     private static final long BASE_DELAY_MS = 10;
     private static final long MAX_DELAY_MS = 500;
 
+    /** Serialization failure and deadlock. */
+    private static final Set<String> CONFLICT_STATES = Set.of("40001", "40P01");
+
     /**
-     * Serialization failure, deadlock, and unique violation. The last one means a
-     * copy of the same request won, which the next attempt finds by looking it up.
+     * Unique violation: a copy of the same request won, which the next attempt finds
+     * by looking it up. If it does not, trying for longer will not help.
      */
-    private static final Set<String> RETRYABLE_STATES = Set.of("40001", "40P01", "23505");
+    private static final Set<String> DUPLICATE_KEY_STATES = Set.of("23505");
 
     private final TransactionTemplate transaction;
+    private final Duration budget;
+
+    /**
+     * @param budget how long to keep trying. On a product many people buy at once only
+     *     one order commits at a time, so the wait depends on the queue, not on a count.
+     *     Must stay below the time limit of whatever is calling.
+     */
+    @Autowired
+    public TransactionRetrier(
+        PlatformTransactionManager transactionManager,
+        @Value("${app.transaction.retry-budget:15s}") Duration budget
+    ) {
+        this.transaction = new TransactionTemplate(transactionManager);
+        this.budget = budget;
+    }
 
     public TransactionRetrier(PlatformTransactionManager transactionManager) {
-        this.transaction = new TransactionTemplate(transactionManager);
+        this(transactionManager, DEFAULT_BUDGET);
     }
 
     public <T> T call(Supplier<T> work) {
@@ -43,14 +65,19 @@ public class TransactionRetrier {
             // in here could never succeed.
             throw new IllegalStateException("Cannot retry inside another transaction");
         }
+        long deadline = System.nanoTime() + budget.toNanos();
         for (int attempt = 1; ; attempt++) {
             try {
                 return transaction.execute(status -> work.get());
             } catch (RuntimeException e) {
-                if (!isConflict(e)) throw e;
-                if (attempt == MAX_ATTEMPTS) {
+                boolean duplicateKey = hasState(e, DUPLICATE_KEY_STATES);
+                if (!duplicateKey && !isConflict(e)) throw e;
+                if (
+                    System.nanoTime() - deadline >= 0 ||
+                    (duplicateKey && attempt >= MAX_DUPLICATE_KEY_ATTEMPTS)
+                ) {
                     throw new ConcurrencyFailureException(
-                        "Gave up after " + MAX_ATTEMPTS + " conflicting attempts",
+                        "Gave up after " + attempt + " conflicting attempts",
                         e
                     );
                 }
@@ -62,16 +89,20 @@ public class TransactionRetrier {
     static boolean isConflict(Throwable error) {
         for (Throwable t = error; t != null; t = t.getCause()) {
             if (t instanceof ConcurrencyFailureException) return true;
-            if (t instanceof SQLException sql && RETRYABLE_STATES.contains(sql.getSQLState())) {
-                return true;
-            }
+        }
+        return hasState(error, CONFLICT_STATES);
+    }
+
+    private static boolean hasState(Throwable error, Set<String> states) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof SQLException sql && states.contains(sql.getSQLState())) return true;
         }
         return false;
     }
 
     /** Random, growing wait, so clashing requests do not clash again in step. */
     private static void pause(int attempt) {
-        long ceiling = Math.min(MAX_DELAY_MS, BASE_DELAY_MS << attempt);
+        long ceiling = Math.min(MAX_DELAY_MS, BASE_DELAY_MS << Math.min(attempt, 10));
         try {
             Thread.sleep(ThreadLocalRandom.current().nextLong(1, ceiling + 1));
         } catch (InterruptedException e) {

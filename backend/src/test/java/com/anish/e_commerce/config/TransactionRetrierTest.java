@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.ConcurrencyFailureException;
@@ -41,12 +42,26 @@ class TransactionRetrierTest {
     }
 
     @Test
-    void givesUpWithAConflictError() {
+    void givesUpWithAConflictErrorWhenTimeIsUp() {
+        TransactionRetrier impatient = new TransactionRetrier(
+            mock(PlatformTransactionManager.class),
+            Duration.ofMillis(100)
+        );
         AtomicInteger runs = new AtomicInteger();
-        assertThrows(ConcurrencyFailureException.class, () -> retrier.call(() -> {
+        assertThrows(ConcurrencyFailureException.class, () -> impatient.call(() -> {
             runs.incrementAndGet();
             throw conflict();
         }));
-        assertEquals(TransactionRetrier.MAX_ATTEMPTS, runs.get());
+        assertTrue(runs.get() > 1);
+    }
+
+    @Test
+    void stopsEarlyWhenADuplicateKeyNeverResolves() {
+        AtomicInteger runs = new AtomicInteger();
+        assertThrows(ConcurrencyFailureException.class, () -> retrier.call(() -> {
+            runs.incrementAndGet();
+            throw new RuntimeException(new SQLException("duplicate key", "23505"));
+        }));
+        assertEquals(TransactionRetrier.MAX_DUPLICATE_KEY_ATTEMPTS, runs.get());
     }
 }
