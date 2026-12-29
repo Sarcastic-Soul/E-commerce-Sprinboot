@@ -13,10 +13,10 @@ import org.springframework.stereotype.Component;
  * so each expireOrder call goes through the transactional proxy.
  *
  * Three triggers share the same sweep:
- * - the fixed-delay schedule below, on a long-running server (Render, local);
- * - {@link #sweepIfDue()} before each checkout, which is what keeps stock correct
- *   on serverless, where no process stays up to run a timer;
- * - the daily cleanup endpoint in InternalController, a safety net there.
+ * - the fixed-delay schedule below, on a long-running server;
+ * - {@link #sweepIfDue()} before each checkout;
+ * - the hourly housekeeping job on AWS. There each order also has its own timer
+ *   (OrderService.placeOrder), so the sweeps only catch what that missed.
  * The schedule only runs while SchedulingConfig is active (app.scheduling.enabled).
  */
 @Component

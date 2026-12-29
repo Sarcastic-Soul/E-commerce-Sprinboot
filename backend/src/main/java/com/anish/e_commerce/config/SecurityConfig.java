@@ -61,7 +61,7 @@ public class SecurityConfig {
                     .csrfTokenRequestHandler(
                         new CsrfTokenRequestAttributeHandler()
                     )
-                    .ignoringRequestMatchers("/api/auth/**")
+                    .ignoringRequestMatchers("/api/auth/**", "/api/webhooks/**")
                     // With STATELESS sessions every JWT-authenticated request looks
                     // like a fresh login, and the default strategy then clears the
                     // XSRF-TOKEN cookie on each one, so every other POST got a 403.
@@ -82,8 +82,8 @@ public class SecurityConfig {
                     // 1. Public API Endpoints
                     .requestMatchers("/api/auth/**")
                     .permitAll()
-                    // Scheduler hooks check their own shared secret (InternalController).
-                    .requestMatchers(HttpMethod.GET, "/api/internal/**")
+                    // Signed by the sender (WebhookController).
+                    .requestMatchers(HttpMethod.POST, "/api/webhooks/**")
                     .permitAll()
                     // Catalog reads are public, writes are not. GET only: product
                     // add/update/delete and review writes live under the same paths,

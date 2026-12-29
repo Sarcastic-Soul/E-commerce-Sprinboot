@@ -11,6 +11,12 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 @Service
 @Slf4j
@@ -18,12 +24,15 @@ public class PaymentService {
 
     private final RazorpayClient razorpayClient;
     private final String keySecret;
+    private final String webhookSecret;
 
     public PaymentService(
             @Value("${razorpay.key.id}") String keyId,
-            @Value("${razorpay.key.secret}") String keySecret) throws RazorpayException {
+            @Value("${razorpay.key.secret}") String keySecret,
+            @Value("${razorpay.webhook.secret:}") String webhookSecret) throws RazorpayException {
         this.razorpayClient = new RazorpayClient(keyId, keySecret);
         this.keySecret = keySecret;
+        this.webhookSecret = webhookSecret;
     }
 
     public String createRazorpayOrder(BigDecimal amount, String receiptId) throws RazorpayException {
@@ -68,6 +77,22 @@ public class PaymentService {
             .multiply(new BigDecimal("100"))
             .setScale(0, RoundingMode.HALF_UP)
             .intValueExact();
+    }
+
+    /** Checks a webhook's signature. With no secret set, nothing is accepted. */
+    public boolean isFromRazorpay(byte[] body, String signature) {
+        if (webhookSecret.isBlank() || signature == null) return false;
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(webhookSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            String expected = HexFormat.of().formatHex(mac.doFinal(body));
+            return MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                signature.getBytes(StandardCharsets.UTF_8)
+            );
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public boolean verifySignature(String orderId, String paymentId, String signature) {

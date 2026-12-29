@@ -20,9 +20,12 @@ import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+// Off where every start would repeat it, such as each new Lambda version.
+@ConditionalOnProperty(name = "app.seed.enabled", havingValue = "true", matchIfMissing = true)
 @Configuration
 @RequiredArgsConstructor
 @Slf4j
@@ -34,11 +37,11 @@ public class DevSeeder implements CommandLineRunner {
     private final CouponRepo couponRepo;
     private final AddressRepo addressRepo;
 
-    private static final String BACKPACK = "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264012/Springboot-Ecommerce/products/backpack.jpg";
-    private static final String KEYBOARD = "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264017/Springboot-Ecommerce/products/keyboard.jpg";
-    private static final String PLUSHIE = "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264020/Springboot-Ecommerce/products/plushie.jpg";
-    private static final String TSHIRT = "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264023/Springboot-Ecommerce/products/tshirt.jpg";
-    private static final String EARPHONES = "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264014/Springboot-Ecommerce/products/earphones.jpg";
+    private static final String BACKPACK = "/seed/backpack-1200.jpg";
+    private static final String KEYBOARD = "/seed/keyboard-1200.jpg";
+    private static final String PLUSHIE = "/seed/plushie-1200.jpg";
+    private static final String TSHIRT = "/seed/tshirt-1200.jpg";
+    private static final String EARPHONES = "/seed/earphones-1200.jpg";
 
     @Override
     @Transactional
@@ -53,7 +56,7 @@ public class DevSeeder implements CommandLineRunner {
     /**
      * A few products get a gallery so the detail page has something to show.
      * Only fills an empty gallery, so re-running (or an admin's edits) is safe.
-     * Reuses the existing seeded Cloudinary images.
+     * Reuses the seeded images, which ship with the frontend (public/seed).
      */
     private void seedGalleryImages() {
         Map<String, List<String>> galleries = Map.of(
@@ -150,7 +153,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 10,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264012/Springboot-Ecommerce/products/backpack.jpg"
+                "/seed/backpack-1200.jpg"
             )
         );
 
@@ -166,7 +169,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 8,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264017/Springboot-Ecommerce/products/keyboard.jpg"
+                "/seed/keyboard-1200.jpg"
             )
         );
 
@@ -182,7 +185,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 20,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264020/Springboot-Ecommerce/products/plushie.jpg"
+                "/seed/plushie-1200.jpg"
             )
         );
 
@@ -198,7 +201,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 50,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264023/Springboot-Ecommerce/products/tshirt.jpg"
+                "/seed/tshirt-1200.jpg"
             )
         );
 
@@ -214,7 +217,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 15,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264014/Springboot-Ecommerce/products/earphones.jpg"
+                "/seed/earphones-1200.jpg"
             )
         );
 
@@ -230,7 +233,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 30,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264023/Springboot-Ecommerce/products/tshirt.jpg"
+                "/seed/tshirt-1200.jpg"
             )
         );
 
@@ -246,7 +249,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 25,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264017/Springboot-Ecommerce/products/keyboard.jpg"
+                "/seed/keyboard-1200.jpg"
             )
         );
 
@@ -262,7 +265,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 40,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264012/Springboot-Ecommerce/products/backpack.jpg"
+                "/seed/backpack-1200.jpg"
             )
         );
 
@@ -278,7 +281,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 100,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264020/Springboot-Ecommerce/products/plushie.jpg"
+                "/seed/plushie-1200.jpg"
             )
         );
 
@@ -294,7 +297,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 50,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264014/Springboot-Ecommerce/products/earphones.jpg"
+                "/seed/earphones-1200.jpg"
             )
         );
 
@@ -310,7 +313,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 200,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264017/Springboot-Ecommerce/products/keyboard.jpg"
+                "/seed/keyboard-1200.jpg"
             )
         );
 
@@ -326,7 +329,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 15,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264014/Springboot-Ecommerce/products/earphones.jpg"
+                "/seed/earphones-1200.jpg"
             )
         );
 
@@ -342,7 +345,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 5,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264020/Springboot-Ecommerce/products/plushie.jpg"
+                "/seed/plushie-1200.jpg"
             )
         );
 
@@ -358,7 +361,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 true,
                 45,
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264023/Springboot-Ecommerce/products/tshirt.jpg"
+                "/seed/tshirt-1200.jpg"
             )
         );
 
@@ -374,7 +377,7 @@ public class DevSeeder implements CommandLineRunner {
                 new Date(),
                 false, // Set to false to test out-of-stock logic!
                 0, // 0 quantity
-                "https://res.cloudinary.com/dhagorcpe/image/upload/v1793264012/Springboot-Ecommerce/products/backpack.jpg"
+                "/seed/backpack-1200.jpg"
             )
         );
 

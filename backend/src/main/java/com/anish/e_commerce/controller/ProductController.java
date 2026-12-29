@@ -1,6 +1,7 @@
 package com.anish.e_commerce.controller;
 
 import com.anish.e_commerce.dto.ProductDTO;
+import com.anish.e_commerce.exception.BusinessException;
 import com.anish.e_commerce.exception.ResourceNotFoundException;
 import com.anish.e_commerce.model.Product;
 import com.anish.e_commerce.service.ImageHandleService;
@@ -145,7 +146,7 @@ public class ProductController {
         return ResponseEntity.ok(productService.searchProducts(keyword));
     }
 
-    // Only the admin product forms upload images; nobody else needs Cloudinary quota.
+    // Only the admin product forms upload images; nobody else may fill the bucket.
     @PostMapping("/upload-image")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<String> uploadImage(
@@ -154,6 +155,8 @@ public class ProductController {
         try {
             String url = imageHandleService.uploadFile(image);
             return ResponseEntity.ok(url);
+        } catch (BusinessException e) {
+            throw e; // Says what is wrong with the image.
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(
                 "Upload failed"

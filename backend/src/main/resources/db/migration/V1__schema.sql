@@ -173,3 +173,10 @@ create table notifications (
     created_at timestamp(6)
 );
 create index ${async} idx_notifications_user_id on notifications (user_id);
+
+-- Requests per key in the current minute; see SharedRateLimiter.
+create table rate_limit (
+    id varchar(128) primary key,
+    window_start bigint not null,
+    hits integer not null
+);

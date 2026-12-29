@@ -3,6 +3,8 @@ package com.anish.e_commerce.service;
 import com.anish.e_commerce.config.TransactionRetrier;
 import com.anish.e_commerce.dto.OrderResponse;
 import com.anish.e_commerce.dto.PlaceOrderRequest;
+import com.anish.e_commerce.job.Job;
+import com.anish.e_commerce.job.JobQueue;
 import com.anish.e_commerce.exception.BusinessException;
 import com.anish.e_commerce.exception.PaymentGatewayException;
 import com.anish.e_commerce.exception.ResourceNotFoundException;
@@ -12,6 +14,7 @@ import com.anish.e_commerce.repo.ProductRepo;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
@@ -42,6 +45,7 @@ public class OrderService {
     private final CouponService couponService;
     private final NotificationService notificationService;
     private final RefundService refundService;
+    private final JobQueue jobs;
     private final TransactionRetrier transactions;
 
     /**
@@ -96,7 +100,9 @@ public class OrderService {
             );
         }
         // Cart is NOT cleared here. We wait for payment confirmation.
-        return transactions.call(() -> attachPayment(order.id(), razorpayOrderId));
+        OrderResponse payable = transactions.call(() -> attachPayment(order.id(), razorpayOrderId));
+        jobs.sendAt(Job.expireOrder(order.id()), Instant.now().plus(PENDING_TTL));
+        return payable;
     }
 
     /**
@@ -193,7 +199,12 @@ public class OrderService {
 
     private <T> T settle(Outcome<T> outcome) {
         if (outcome.refundPaymentId() != null) {
-            refundService.attempt(outcome.refundPaymentId());
+            try {
+                jobs.send(Job.refund(outcome.refundPaymentId()));
+            } catch (RuntimeException e) {
+                // The refund is saved, so housekeeping sends it later.
+                log.warn("Refund not queued: {}", e.getMessage());
+            }
         }
         return outcome.result();
     }
@@ -218,6 +229,15 @@ public class OrderService {
         }
     }
 
+    /**
+     * The same, but told by Razorpay itself instead of the buyer's browser. Usually
+     * the browser was first and there is nothing left to do.
+     */
+    public void confirmPayment(String razorpayOrderId, String razorpayPaymentId) {
+        settle(transactions.call(() -> recordPayment(razorpayOrderId, razorpayPaymentId, null)));
+    }
+
+    /** @param username who must own the order; null when Razorpay is the caller */
     private Outcome<OrderStatus> recordPayment(
         String razorpayOrderId,
         String razorpayPaymentId,
@@ -454,7 +474,7 @@ public class OrderService {
         Order order = orderRepo
             .findByRazorpayOrderId(razorpayOrderId)
             .orElseThrow(() -> new ResourceNotFoundException("Order not found"));
-        if (!order.getUser().getUsername().equals(username)) {
+        if (username != null && !order.getUser().getUsername().equals(username)) {
             throw new AccessDeniedException("This order does not belong to you.");
         }
         return order;

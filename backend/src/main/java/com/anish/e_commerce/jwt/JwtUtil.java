@@ -19,9 +19,14 @@ public class JwtUtil {
 
     public JwtUtil(
         @Value("${jwt.secret:}") String secret,
-        @Value("${jwt.expiration}") long expiration
+        @Value("${jwt.expiration}") long expiration,
+        @Value("${jwt.allow-generated-secret:false}") boolean allowGeneratedSecret
     ) {
         if (secret == null || secret.trim().isEmpty() || secret.length() < 32) {
+            // Each instance would make its own key and reject the others' logins.
+            if (!allowGeneratedSecret) {
+                throw new IllegalStateException("JWT_SECRET must be set to 32 characters or more");
+            }
             log.warn(
                 "⚠️ JWT secret is missing or too short. Using generated secure key for dev only!"
             );

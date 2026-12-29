@@ -60,6 +60,7 @@ RUN java -XX:AOTCacheOutput=app.aot -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xm
     -Dspring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect \
     -DDB_URL=jdbc:postgresql://localhost:5432/training -DDB_USER=x -DDB_PASS=x \
     -DRAZORPAY_KEY_ID=x -DRAZORPAY_KEY_SECRET=x \
+    -DJWT_SECRET=placeholder-for-the-training-run-only \
     -jar app.jar
 
 EXPOSE 8080

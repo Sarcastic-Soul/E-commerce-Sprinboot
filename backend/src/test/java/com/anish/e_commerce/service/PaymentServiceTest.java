@@ -19,7 +19,7 @@ class PaymentServiceTest {
     void setUp() throws RazorpayException {
         // A syntactically valid (if fake) key id is enough: RazorpayClient's
         // constructor does not call the network, only createRazorpayOrder does.
-        paymentService = new PaymentService("rzp_test_fake_key_id", KEY_SECRET);
+        paymentService = new PaymentService("rzp_test_fake_key_id", KEY_SECRET, "");
     }
 
     /** Mirrors how Razorpay itself derives the signature: HMAC-SHA256(orderId|paymentId, secret). */

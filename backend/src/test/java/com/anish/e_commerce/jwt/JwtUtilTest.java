@@ -20,7 +20,7 @@ class JwtUtilTest {
 
     @BeforeEach
     void setUp() {
-        jwtUtil = new JwtUtil(SECRET, 900_000L); // 15 min
+        jwtUtil = new JwtUtil(SECRET, 900_000L, false); // 15 min
     }
 
     @Test
@@ -59,7 +59,8 @@ class JwtUtilTest {
     void isTokenValid_FalseWhenSignedWithADifferentKey() {
         String tokenFromAnotherSecret = new JwtUtil(
             "different-32-byte-secret-value!!",
-            900_000L
+            900_000L,
+            false
         ).generateToken("alice", Set.of("USER"));
 
         assertFalse(jwtUtil.isTokenValid(tokenFromAnotherSecret));
@@ -79,11 +80,13 @@ class JwtUtilTest {
     }
 
     @Test
-    void constructor_FallsBackToGeneratedKeyWhenSecretTooShort() {
+    void constructor_FallsBackToGeneratedKeyOnlyWhenAllowed() {
         // Must not throw, and the generated key must still produce valid tokens.
-        JwtUtil devUtil = new JwtUtil("short", 900_000L);
+        JwtUtil devUtil = new JwtUtil("short", 900_000L, true);
         String token = devUtil.generateToken("alice", Set.of("USER"));
 
         assertTrue(devUtil.isTokenValid(token));
+        assertThrows(IllegalStateException.class, () -> new JwtUtil("short", 900_000L, false));
+        assertThrows(IllegalStateException.class, () -> new JwtUtil("", 900_000L, false));
     }
 }

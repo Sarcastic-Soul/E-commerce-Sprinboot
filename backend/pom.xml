@@ -34,7 +34,19 @@
 		<lombok.version>1.18.48</lombok.version>
 		<jjwt.version>0.13.0</jjwt.version>
 		<caffeine.version>3.3.1</caffeine.version>
+		<awssdk.version>2.61.8</awssdk.version>
 	</properties>
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>software.amazon.awssdk</groupId>
+				<artifactId>bom</artifactId>
+				<version>${awssdk.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 	<dependencies>
 	<!-- spring-boot-starter -->
 		<dependency>
@@ -145,13 +157,6 @@
 			<scope>runtime</scope>
 		</dependency>
 
-		<!--Cloudinary-->
-		<dependency>
-			<groupId>com.cloudinary</groupId>
-			<artifactId>cloudinary-http5</artifactId>
-			<version>2.6.0</version>
-		</dependency>
-
 		<!--Cache abstraction (backed by Caffeine below)-->
 		<dependency>
 		    <groupId>org.springframework.boot</groupId>
@@ -162,14 +167,6 @@
 		<dependency>
             <groupId>com.bucket4j</groupId>
             <artifactId>bucket4j_jdk17-core</artifactId>
-            <version>8.22.0</version>
-        </dependency>
-        <!-- Postgres-backed buckets for the login/signup limit: on serverless each
-             instance is short-lived and several can run at once, so in-memory
-             counters alone would let a brute-force attempt spread across them. -->
-        <dependency>
-            <groupId>com.bucket4j</groupId>
-            <artifactId>bucket4j_jdk17-postgresql</artifactId>
             <version>8.22.0</version>
         </dependency>
         <!-- In-process cache for catalog reads (replaces Redis). -->
@@ -183,6 +180,114 @@
 			<groupId>com.razorpay</groupId>
 			<artifactId>razorpay-java</artifactId>
 			<version>1.4.10</version>
+		</dependency>
+
+		<!-- Lambda. The container runs the app without Tomcat; see the lambda package. -->
+		<dependency>
+			<groupId>com.amazonaws.serverless</groupId>
+			<artifactId>aws-serverless-java-container-springboot4</artifactId>
+			<version>3.0.6</version>
+		</dependency>
+		<dependency>
+			<groupId>com.amazonaws</groupId>
+			<artifactId>aws-lambda-java-events</artifactId>
+			<version>3.17.0</version>
+		</dependency>
+		<!-- Hooks around the SnapStart snapshot; Spring closes the connection pool with it. -->
+		<dependency>
+			<groupId>org.crac</groupId>
+			<artifactId>crac</artifactId>
+		</dependency>
+		<!-- JDBC driver wrapper that signs in to Aurora DSQL with IAM instead of a password. -->
+		<dependency>
+			<groupId>software.amazon.dsql</groupId>
+			<artifactId>aurora-dsql-jdbc-connector</artifactId>
+			<version>1.5.1</version>
+			<scope>runtime</scope>
+		</dependency>
+		<!-- AWS services, with the small HTTP client that starts fastest. -->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache5-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>sqs</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache5-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>scheduler</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache5-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>ssm</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache5-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>url-connection-client</artifactId>
+		</dependency>
+		<!-- Lets ImageIO read WebP. -->
+		<dependency>
+			<groupId>com.twelvemonkeys.imageio</groupId>
+			<artifactId>imageio-webp</artifactId>
+			<version>3.15.3</version>
+			<scope>runtime</scope>
 		</dependency>
 	</dependencies>
 
@@ -216,5 +321,55 @@
 			</plugin>
 		</plugins>
 	</build>
+
+	<profiles>
+		<!-- mvn package -Plambda also fills target/lambda, the folder SAM uploads. -->
+		<profile>
+			<id>lambda</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-dependency-plugin</artifactId>
+						<executions>
+							<execution>
+								<id>lambda-libs</id>
+								<phase>package</phase>
+								<goals><goal>copy-dependencies</goal></goals>
+								<configuration>
+									<outputDirectory>${project.build.directory}/lambda/lib</outputDirectory>
+									<includeScope>runtime</includeScope>
+									<excludeGroupIds>io.netty</excludeGroupIds>
+									<!-- tomcat-embed-el stays: validation needs it. -->
+									<excludeArtifactIds>tomcat-embed-core,tomcat-embed-websocket,netty-nio-client,spring-boot-devtools,spring-boot-tomcat,apache-client,apache5-client</excludeArtifactIds>
+								</configuration>
+							</execution>
+						</executions>
+					</plugin>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-resources-plugin</artifactId>
+						<executions>
+							<execution>
+								<id>lambda-classes</id>
+								<phase>package</phase>
+								<goals><goal>copy-resources</goal></goals>
+								<configuration>
+									<outputDirectory>${project.build.directory}/lambda</outputDirectory>
+									<resources>
+										<resource>
+											<directory>${project.build.outputDirectory}</directory>
+											<!-- Local settings, one of which holds a password. -->
+											<excludes><exclude>application-*.properties</exclude></excludes>
+										</resource>
+									</resources>
+								</configuration>
+							</execution>
+						</executions>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 
 </project>

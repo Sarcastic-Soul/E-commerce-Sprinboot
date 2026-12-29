@@ -6,6 +6,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
+import com.anish.e_commerce.config.SharedRateLimiter;
+import com.anish.e_commerce.job.Job;
+import com.anish.e_commerce.job.JobRunner;
 import com.anish.e_commerce.dto.OrderResponse;
 import com.anish.e_commerce.dto.PlaceOrderRequest;
 import com.anish.e_commerce.exception.BusinessException;
@@ -52,9 +55,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
         "razorpay.key.id=rzp_test_fake",
         "razorpay.key.secret=fake",
         "jwt.secret=01234567890123456789012345678901",
-        "cloudinary.cloud-name=fake",
-        "cloudinary.api-key=fake",
-        "cloudinary.api-secret=fake",
     }
 )
 abstract class OrderFlowScenarios {
@@ -69,6 +69,8 @@ abstract class OrderFlowScenarios {
     @Autowired AddressRepo addressRepo;
     @Autowired OrderRepo orderRepo;
     @Autowired JdbcTemplate jdbc;
+    @Autowired JobRunner jobRunner;
+    @Autowired SharedRateLimiter rateLimiter;
 
     @MockitoBean PaymentService paymentService;
 
@@ -405,6 +407,99 @@ abstract class OrderFlowScenarios {
         // Stock is back for exactly the orders that are gone, and only for those.
         assertThat(stock(product)).isEqualTo(released);
         assertThat(calledInsideTransaction).isFalse();
+    }
+
+    // ---------- payments reported by Razorpay ----------
+
+    @Test
+    void anOrderCompletesWhenTheBuyerClosesTheBrowserAfterPaying() {
+        Product product = product(2);
+        Buyer buyer = buyer(product);
+        OrderResponse order = place(buyer);
+        Job paid = Job.payment(order.razorpayOrderId(), "pay_" + order.id());
+
+        jobRunner.run(paid);
+        jobRunner.run(paid); // Razorpay may send an event more than once.
+
+        assertThat(orderStatus(order)).isEqualTo("PAID");
+        assertThat(refundStatuses("pay_" + order.id())).isEmpty();
+        assertThat(stock(product)).isEqualTo(1);
+    }
+
+    @Test
+    void theBrowserAndRazorpayReportingOnePaymentAtOncePayTheOrderOnce() throws Exception {
+        Product product = product(2);
+        Buyer buyer = buyer(product);
+        OrderResponse order = place(buyer);
+        String payment = "pay_" + order.id();
+
+        List<Callable<Object>> reports = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            reports.add(() -> {
+                jobRunner.run(Job.payment(order.razorpayOrderId(), payment));
+                return true;
+            });
+            reports.add(() -> {
+                orderService.processSuccessfulPayment(
+                    order.razorpayOrderId(), payment, buyer.username()
+                );
+                return true;
+            });
+        }
+
+        assertThat(together(reports)).containsOnly(true);
+        assertThat(orderStatus(order)).isEqualTo("PAID");
+        assertThat(refundStatuses(payment)).isEmpty();
+    }
+
+    @Test
+    void aPaymentReportedAfterTheOrderExpiredIsRefundedOnce() {
+        Product product = product(1);
+        OrderResponse order = place(buyer(product));
+        String payment = "pay_" + order.id();
+        jobRunner.run(Job.expireOrder(order.id()));
+
+        jobRunner.run(Job.payment(order.razorpayOrderId(), payment));
+        jobRunner.run(Job.payment(order.razorpayOrderId(), payment));
+
+        assertThat(orderStatus(order)).isEqualTo("EXPIRED");
+        assertThat(refundStatuses(payment)).containsExactly("DONE");
+        assertThat(stock(product)).isEqualTo(1);
+    }
+
+    // The timer for an order fires whether or not it was paid.
+    @Test
+    void theExpiryTimerLeavesAPaidOrderAlone() {
+        Product product = product(1);
+        OrderResponse order = place(buyer(product));
+        jobRunner.run(Job.payment(order.razorpayOrderId(), "pay_" + order.id()));
+
+        jobRunner.run(Job.expireOrder(order.id()));
+
+        assertThat(orderStatus(order)).isEqualTo("PAID");
+        assertThat(stock(product)).isZero();
+    }
+
+    private String orderStatus(OrderResponse order) {
+        return orderRepo.findById(order.id()).orElseThrow().getStatus().name();
+    }
+
+    // ---------- login limit ----------
+
+    @Test
+    void theSharedLimitLetsExactlyTheAllowedNumberThrough() throws Exception {
+        String key = "auth:" + UUID.randomUUID();
+        List<Callable<Object>> logins = new ArrayList<>();
+        for (int i = 0; i < 30; i++) logins.add(() -> rateLimiter.allow(key, 10));
+
+        List<Object> answers = together(logins);
+
+        // More than ten only if the minute changed during the test.
+        assertThat(answers.stream().filter(Boolean.TRUE::equals).count()).isIn(10L, 20L);
+        jdbc.update("update rate_limit set window_start = 0 where id = ?", key);
+        assertThat(rateLimiter.allow(key, 10)).as("next minute").isTrue();
+        jdbc.update("update rate_limit set window_start = 0 where id = ?", key);
+        assertThat(rateLimiter.deleteOld()).isPositive();
     }
 
     // ---------- refunds ----------

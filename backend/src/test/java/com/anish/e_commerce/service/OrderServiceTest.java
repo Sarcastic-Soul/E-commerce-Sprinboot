@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.anish.e_commerce.job.Job;
+import com.anish.e_commerce.job.JobQueue;
 import com.anish.e_commerce.config.TransactionRetrier;
 import com.anish.e_commerce.dto.OrderResponse;
 import com.anish.e_commerce.dto.PlaceOrderRequest;
@@ -52,6 +54,9 @@ public class OrderServiceTest {
 
     @Mock
     private RefundService refundService;
+
+    @Mock
+    private JobQueue jobs;
 
     // The real retry loop around a do-nothing transaction manager.
     @Spy
@@ -376,7 +381,7 @@ public class OrderServiceTest {
 
         assertEquals(OrderStatus.EXPIRED, order.getStatus());
         verify(refundService).request(order, "pay_1");
-        verify(refundService).attempt("pay_1");
+        verify(jobs).send(Job.refund("pay_1"));
         verify(cartService, never()).clearCart(anyString());
     }
 
@@ -451,20 +456,20 @@ public class OrderServiceTest {
     }
 
     @Test
-    void testCancel_PaidOrderTriesRefundAndStillCancelsWhenItFails() {
+    void testCancel_PaidOrderQueuesRefundAndStillCancelsWhenThatFails() {
         Order order = order(OrderStatus.PAID, 2);
         order.setRazorpayPaymentId("pay_1");
         when(orderRepo.findById(42L)).thenReturn(Optional.of(order));
         when(orderRepo.save(order)).thenReturn(order);
-        when(refundService.attempt("pay_1")).thenReturn(false);
+        doThrow(new IllegalStateException("queue is down")).when(jobs).send(any());
 
         OrderResponse result = orderService.cancelOrder(42L, "testuser");
 
         assertEquals(OrderStatus.CANCELLED, result.status());
         // What is owed is saved before Razorpay is asked, so it can be retried.
-        var inOrder = inOrder(refundService);
+        var inOrder = inOrder(refundService, jobs);
         inOrder.verify(refundService).request(order, "pay_1");
-        inOrder.verify(refundService).attempt("pay_1");
+        inOrder.verify(jobs).send(Job.refund("pay_1"));
         verify(productRepo).restoreStock(1, 2);
     }
 
