@@ -1,8 +1,8 @@
 # BrutShop
 
-A neo-brutalist online store with Razorpay checkout, built with Spring Boot and React.
+An online store whose checkout never sells a unit twice and never loses track of a payment. Spring Boot and React, running serverless on AWS.
 
-[Live app](https://brutshop.vercel.app/) · [Demo video](#demo-video) · [API docs](https://brutshop.vercel.app/swagger-ui/index.html)
+[Live app](https://d2nfstpowe3exw.cloudfront.net/) · [Watch 200 buyers fight over 10 units](https://d2nfstpowe3exw.cloudfront.net/rush) · [API docs](https://d2nfstpowe3exw.cloudfront.net/swagger-ui/index.html) · [Demo video](#demo-video)
 
 [![CI](https://github.com/Sarcastic-Soul/E-commerce-Sprinboot/actions/workflows/ci.yml/badge.svg)](https://github.com/Sarcastic-Soul/E-commerce-Sprinboot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -11,48 +11,83 @@ A neo-brutalist online store with Razorpay checkout, built with Spring Boot and 
 
 ## Try it
 
-The login page has one-click buttons for both demo accounts. Payments run in Razorpay test mode.
-
-| Role | Username | Password |
-|---|---|---|
-| Standard user | `user` | `user123` |
-| Admin | `admin` | `admin123` |
-
-The site runs on free hosting and the backend sleeps when idle, so the first request can take a few seconds.
+- **[The Rush](https://d2nfstpowe3exw.cloudfront.net/rush)**: press one button and 200 simulated buyers go after 10 units, through the same stock code as a real checkout. The result is counted in the database afterwards.
+- **The shop**: the login page has one-click buttons for both demo accounts, `user` / `user123` and `admin` / `admin123`. The demo admin can look at everything but change nothing.
 
 ## Demo video
 
 https://github.com/user-attachments/assets/c6b2bfe3-9f72-48a7-b7c1-e48ace18b262
 
-## Why it is interesting
+## What it guarantees
 
-- **Two buyers cannot buy the last item.** Stock is reserved with one conditional `UPDATE` when the order is placed, and released if it is not paid within 30 minutes. A test sends 500 buyers after 10 units on a real PostgreSQL: exactly 10 get an order.
-- **One press, one order.** Every checkout carries an idempotency key, so a retry or a double click returns the first order instead of reserving stock twice.
-- **Payments are checked on the server** by verifying the Razorpay signature. If a payment arrives for an order that already expired, or a paid order is cancelled, the refund is saved with the order change and retried until Razorpay accepts it.
-- **Designed for serverless.** Login limits are counted in PostgreSQL so all instances share them, and the container ships a JVM AOT cache to start faster.
-- **Secure sessions.** Short-lived JWTs and single-use refresh tokens (stored only as hashes) in httpOnly cookies, with role checks on the server.
-- **137 tests**, 13 of them against a real PostgreSQL with concurrent buyers, payments and admin edits.
+| Promise | How it is kept | How it is checked |
+|---|---|---|
+| **No unit is sold twice** | One `UPDATE ... WHERE quantity >= ?` checks and takes the stock. The database itself also refuses to go below zero | 500 buyers after 10 units, over HTTP on AWS: 10 orders, 490 refusals |
+| **One press, one order** | Each checkout carries an idempotency key with a unique index, so a retry returns the first order | 593 retries in that same run, still 10 orders |
+| **A payment still counts if the browser closes** | Razorpay's signed webhook is queued in SQS and recorded by a worker. Reporting the same payment twice changes nothing | Every payment in the run was reported twice and recorded once |
+| **Late money goes back** | If a payment arrives after the order expired or was cancelled, the refund is saved in the same transaction and retried until Razorpay accepts it | Integration tests race payment against expiry and cancellation |
+| **Unpaid stock comes back** | Each order sets its own 30-minute timer; an hourly sweep catches any that were missed | Integration tests |
 
 ## How it works
 
 ```mermaid
-graph TD
-    Client[Browser / Client] -->|HTTPS| RateLimiter[Bucket4j Rate Limiter]
-    RateLimiter -->|JWT Auth| Security[Spring Security Filter Chain]
-
-    subgraph Spring Boot Backend
-        Security --> Controllers[REST Controllers]
-        Controllers --> Services[Business Logic Services]
-        Services --> Repositories[Spring Data JPA]
-
-        Services -.->|Cache Read/Write| Cache[(Caffeine in-memory cache)]
-        Services -.->|Upload Images| Cloudinary[Cloudinary API]
-    end
-
-    Repositories --> Database[(PostgreSQL Database)]
+graph LR
+    Browser --> CDN[CloudFront]
+    CDN -->|pages| Site[(S3: site)]
+    CDN -->|product images| Images[(S3: images)]
+    CDN -->|/api| GW[API Gateway]
+    Razorpay -->|signed webhook| CDN
+    GW --> API[Lambda: API<br/>Spring Boot, SnapStart]
+    API --> DB[(Aurora DSQL)]
+    API -->|create order| Razorpay
+    API -->|jobs| Q[SQS]
+    API -->|expire in 30 min| Timer[EventBridge Scheduler]
+    Timer --> Q
+    Q --> Worker[Lambda: worker<br/>same code]
+    Worker --> DB
+    Worker -->|refunds| Razorpay
+    Q -->|failed 5 times| DLQ[Dead-letter queue + alarm]
 ```
 
-On Vercel the static frontend and the Spring Boot container run as two services in one project. The root `Dockerfile` can also build React into the JAR for self-hosting. In development Vite proxies `/api` to `localhost:8080`, so no CORS setup is needed.
+**A checkout, step by step**
+
+1. One transaction saves the order as `PENDING` and takes the stock. If any item is short, nothing is saved.
+2. Outside the transaction, the API asks Razorpay for a payment. If that fails, the stock goes back and the buyer can try again.
+3. The buyer pays. The browser reports it, and so does Razorpay's webhook; whichever is first marks the order `PAID`.
+4. If nobody pays in 30 minutes, the timer releases the stock.
+
+Everything runs in Mumbai (`ap-south-1`) and is described in [`infra/`](infra) with AWS SAM. Nothing runs while nobody visits, so there is no server to pay for.
+
+## Measured results
+
+Measured on 29 December 2026. The load tests ran against a [separate copy of the stack](load) with its own database, straight at API Gateway from a laptop in India, with a stand-in for Razorpay that answers in 150 ms.
+
+| Test | Result |
+|---|---|
+| 500 buyers, 10 units, all at once | 10 paid orders, 490 refused, 0 oversold, 0 left without an answer |
+| 8 buyers checking out back to back for 40 s | 678 paid orders (17 per second), 0 failed; placing an order took 291 ms (median), 376 ms (p95) |
+| Product list at 90 requests per second | 57 ms median, 66 ms p95, 0.2% turned away |
+| Live site, warm, through CloudFront | 98 ms median (60 requests) |
+| Live site, first request to a new copy | about 1.2 s, down from 10.9 s before the move to AWS (one sample) |
+
+**The ceiling is the account, not the code.** A new AWS account may run 10 Lambda copies at once, which also caps it at 100 requests per second. At 200 per second, half the requests were turned away before they reached the app; the other half still took 53 ms. In the 500-buyer test this is why buyers had to retry: the median buyer waited 5.7 s for an answer and the slowest 38 s.
+
+To repeat the tests: `load/up.sh`, then the [k6](https://k6.io) scripts, then `load/down.sh`.
+
+## Trade-offs
+
+- **Aurora DSQL instead of a regular PostgreSQL.** It costs nothing when idle and takes a connection from every Lambda copy without a pooler. In return it has no waiting locks: when two transactions touch the same row, one fails at commit. Every write therefore runs through a small [retry helper](backend/src/main/java/com/anish/e_commerce/config/TransactionRetrier.java), and the same tests run on both databases.
+- **Spring Boot on Lambda with SnapStart.** Starting Spring takes many seconds, so AWS restores a snapshot of the started app instead (0.5 to 0.8 s). Secrets are read when that snapshot is made, so a new secret needs a new deploy.
+- **One codebase, two functions.** The API and the worker are the same package with different entry points, not separate services. There is one place where an order can change state.
+- **Stock is held at checkout, not in the cart.** A full cart promises nothing, but nobody can block stock by filling one.
+
+## Known limits
+
+- Razorpay runs in **test mode**; no real money moves.
+- With the account limit above, a sudden crowd gets "try again" answers. Trying again is safe, but buyers wait.
+- Once a payment is recorded the whole cart is emptied, including anything added while paying.
+- The catalogue's rate limit is counted per Lambda copy, so it is loose. Login, sign-up and the Rush are counted in the database and hold across copies.
+- One region, and no staging environment.
 
 ## Quick start
 
@@ -71,93 +106,26 @@ cd frontend && pnpm install && pnpm dev
 ```
 
 - `-Dspring-boot.run.profiles=dev` is **required**.
-- It starts with blank secrets; only image upload and checkout are affected.
+- It starts with blank secrets; checkout then needs Razorpay test keys, and image upload stays off without an S3 bucket.
 - On first boot Flyway creates the tables, then the demo accounts and 15 sample products are added.
 - A `brutshop` database from before Flyway will not start. Recreate it: `dropdb brutshop && createdb brutshop`.
 
 ## Features
 
-**Accounts and security**
-- JWT access tokens with refresh tokens stored in PostgreSQL
-- `ADMIN` and `USER` roles, enforced on client and server
-- Ownership checks on carts and notifications
-- Rate limits per IP: 10 per minute on login and signup, 120 per minute on the catalog
-
-**Products**
-- Server-side pagination, debounced search and cached catalog reads (Caffeine, 60s)
-- Filters for category, price range and availability, plus sorting
-- Wishlist and product reviews
-
-**Cart and orders**
-- Sliding cart drawer with a live count
-- Saved addresses and coupon codes (try `WELCOME10`)
-- Razorpay checkout
-- Order tracking from `PENDING` to `PAID`, `SHIPPED` and `DELIVERED`, with cancellation
-
-**Notifications and admin**
-- Restocking a sold-out product notifies everyone who wishlisted it
-- Admin dashboard with totals and order charts
+- **Shop**: search, filters, sorting, wishlist, reviews, coupons (try `WELCOME10`), saved addresses, order tracking and cancellation
+- **Accounts**: short-lived JWTs and single-use refresh tokens in httpOnly cookies, CSRF protection, roles and ownership checked on the server
+- **Admin**: products, orders, coupons, sales charts, CSV export; restocking an item notifies everyone who wished for it
 
 ## Tech stack
 
 | Layer | Technologies |
 |---|---|
-| **Frontend** | React 19, TypeScript 7, Vite 8, TanStack Query, React Router 8, Tailwind CSS 4, Axios, Recharts, Phosphor Icons, Sonner, oxlint |
-| **Backend** | Spring Boot 4.1 (Java 25), Spring Security with JWT, Spring Data JPA, Bucket4j |
-| **Data** | PostgreSQL (Neon in production), Caffeine (in-memory catalog cache) |
-| **Integrations** | Razorpay (payments, test mode), Cloudinary (image hosting) |
-| **Testing** | JUnit 5, Mockito, Spring Security Test |
-| **DevOps** | Docker (multi-stage), Vercel, GitHub Actions |
-
-## Environment variables
-
-Local values live in `backend/secrets.properties` (gitignored + dockerignored); production uses real env vars on Vercel. **Env vars override the file.**
-
-| Variable | Scope | Purpose |
-|---|---|---|
-| `JWT_SECRET` | **Required in prod** | Signing key, 32+ chars. If unset, a new random key is made each restart, dropping every session. Generate: `openssl rand -base64 48` |
-| `DB_URL` `DB_USER` `DB_PASS` | Prod | PostgreSQL; dev uses localhost defaults |
-| `SPRING_PROFILES_ACTIVE` | Prod | Set to `prod` |
-| `CLOUDINARY_CLOUD_NAME` `_API_KEY` `_API_SECRET` | Optional | Image upload |
-| `RAZORPAY_KEY_ID` `_KEY_SECRET` | Optional | Checkout + signature verification. The frontend reads the key ID from `/api/payments/config`, so rotating keys needs no rebuild |
-| `DB_POOL_SIZE` `DB_POOL_MIN_IDLE` | Serverless | Hikari pool per instance (default 10 / 2). Use 3 / 0 on Vercel: many small instances each open their own pool |
-| `RATE_LIMIT_AUTH_STORE` | Serverless | Where the login/signup limit is counted: `memory` (default) or `postgres`. Use `postgres` when more than one instance serves traffic; catalog limits are always in memory |
-| `CLIENT_IP_HEADER` | Serverless | Header with the real client IP for rate limiting. `x-real-ip` on Vercel |
-| `APP_SCHEDULING_ENABLED` | Serverless | `false` on Vercel: no process stays up to run the 5-minute order-expiry timer |
-| `CRON_SECRET` | Serverless | Enables `GET /api/internal/cleanup` (expire unpaid orders, delete expired refresh tokens and rate-limit rows), which Vercel Cron calls daily with `Authorization: Bearer <secret>` |
-| `PORT` | Optional | Port to listen on (default 8080). Vercel sets it |
-
-## Deployment
-
-### Vercel (current)
-
-One Vercel project, two services, set up in [`vercel.json`](vercel.json):
-
-- `frontend/` builds as a static Vite site served from the CDN, so pages load instantly even while the backend is asleep.
-- `backend/` runs as a container from [`backend/Dockerfile.vercel`](backend/Dockerfile.vercel) (1 vCPU, 2GB), in `sin1` next to the Neon database.
-- `/api/*` and Swagger are routed to the backend on the same domain, so the auth cookies are first-party and third-party cookie blocking does not break login.
-
-```bash
-vercel deploy          # preview
-vercel deploy --prod   # production
-```
-
-The backend scales to zero after 5 minutes without traffic. A cold start takes a few seconds: the image ships a JVM AOT cache and runs the JVM with only the C1 compiler, which roughly halves boot time on one core.
-
-Serverless means no long-running process, so:
-- unpaid orders are expired before each checkout (at most once per 5 minutes per instance) and by a daily Vercel Cron call to `/api/internal/cleanup`;
-- login/signup rate limits are counted in Postgres so all instances share them; catalog limits stay per instance in memory;
-- the catalog cache is per instance with a 60s lifetime, so an admin edit shows everywhere within a minute.
-
-No Redis: Postgres (Neon) is the only backing service.
-
-Request bodies are capped at 4.5MB by Vercel, so image uploads are limited to 4MB.
-
-Push to `main` and Vercel builds and deploys through its GitHub integration. Pull requests get preview deploys. GitHub Actions (`.github/workflows/ci.yml`) only runs the backend tests and the frontend lint and build.
-
-### Self-hosting (single container)
-
-The root `Dockerfile` still builds the frontend into the Spring Boot JAR as one image, for any host that runs Docker (it was used for Render before the move to Vercel).
+| **Frontend** | React 19, TypeScript 7, Vite 8, TanStack Query, React Router 8, Tailwind CSS 4, Recharts, Phosphor Icons |
+| **Backend** | Java 25, Spring Boot 4.1, Spring Security, Spring Data JPA, Flyway, Bucket4j |
+| **AWS** | Lambda (SnapStart, ARM), API Gateway, CloudFront, S3, Aurora DSQL, SQS, EventBridge Scheduler, SSM Parameter Store, CloudWatch, Budgets |
+| **Payments** | Razorpay (test mode) |
+| **Testing** | JUnit 5, Mockito, Testcontainers, k6 |
+| **Delivery** | AWS SAM, GitHub Actions with OIDC (no stored AWS keys), Docker |
 
 ## Tests
 
@@ -165,7 +133,20 @@ The root `Dockerfile` still builds the frontend into the Spring Boot JAR as one 
 cd backend && mvn test
 ```
 
-Docker must be running: the integration tests start their own PostgreSQL.
+Docker must be running: the integration tests start their own PostgreSQL. There are 179 tests; 20 of them race real transactions against each other (buyers, payments, expiry, cancellations, admin edits). The same 20 also run on a real Aurora DSQL cluster when `DSQL_TEST_URL` and `DSQL_TEST_TOKEN` are set.
+
+## Deployment
+
+A push to `main` runs the tests, then migrates the database, deploys the functions and publishes the site ([`ci.yml`](.github/workflows/ci.yml)).
+
+First time, with the AWS CLI, SAM, Java 25 and Maven:
+
+1. `aws cloudformation deploy --template-file infra/data.yaml --stack-name brutshop-prod-data`
+2. Put `JWT_SECRET` (32+ characters), `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in SSM Parameter Store as `SecureString`s under `/brutshop/prod/`.
+3. `aws cloudformation deploy --template-file infra/github.yaml --stack-name brutshop-github --capabilities CAPABILITY_NAMED_IAM`, and save its three outputs as the repository variables `DEPLOY_ROLE_ARN`, `STACK_ROLE_ARN` and `ARTIFACT_BUCKET`.
+4. Push to `main`, then add `https://<site>/api/webhooks/razorpay` as a webhook in Razorpay for `payment.captured` and `order.paid`.
+
+The root `Dockerfile` still builds everything into one image for any host that runs containers. It needs `DB_URL`, `DB_USER`, `DB_PASS`, `JWT_SECRET` and `SPRING_PROFILES_ACTIVE=prod`; every other setting is listed in [`application.properties`](backend/src/main/resources/application.properties).
 
 ## License
 
