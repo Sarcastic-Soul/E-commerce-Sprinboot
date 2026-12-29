@@ -26,11 +26,12 @@ https://github.com/user-attachments/assets/c6b2bfe3-9f72-48a7-b7c1-e48ace18b262
 
 ## Why it is interesting
 
-- **Two buyers cannot buy the last item.** Stock is reserved with one conditional `UPDATE` when the order is placed, and released if it is not paid within 30 minutes.
-- **Payments are checked on the server** by verifying the Razorpay signature.
+- **Two buyers cannot buy the last item.** Stock is reserved with one conditional `UPDATE` when the order is placed, and released if it is not paid within 30 minutes. A test sends 500 buyers after 10 units on a real PostgreSQL: exactly 10 get an order.
+- **One press, one order.** Every checkout carries an idempotency key, so a retry or a double click returns the first order instead of reserving stock twice.
+- **Payments are checked on the server** by verifying the Razorpay signature. If a payment arrives for an order that already expired, or a paid order is cancelled, the refund is saved with the order change and retried until Razorpay accepts it.
 - **Designed for serverless.** Login limits are counted in PostgreSQL so all instances share them, and the container ships a JVM AOT cache to start faster.
-- **Secure sessions.** Short-lived JWTs and database-backed refresh tokens in httpOnly cookies, with role checks on the server.
-- **114 tests** across services and endpoint authorization.
+- **Secure sessions.** Short-lived JWTs and single-use refresh tokens (stored only as hashes) in httpOnly cookies, with role checks on the server.
+- **137 tests**, 13 of them against a real PostgreSQL with concurrent buyers, payments and admin edits.
 
 ## How it works
 
@@ -71,7 +72,8 @@ cd frontend && pnpm install && pnpm dev
 
 - `-Dspring-boot.run.profiles=dev` is **required**.
 - It starts with blank secrets; only image upload and checkout are affected.
-- On first boot the demo accounts and 15 sample products are created.
+- On first boot Flyway creates the tables, then the demo accounts and 15 sample products are added.
+- A `brutshop` database from before Flyway will not start. Recreate it: `dropdb brutshop && createdb brutshop`.
 
 ## Features
 
@@ -162,6 +164,8 @@ The root `Dockerfile` still builds the frontend into the Spring Boot JAR as one 
 ```bash
 cd backend && mvn test
 ```
+
+Docker must be running: the integration tests start their own PostgreSQL.
 
 ## License
 
