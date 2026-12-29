@@ -116,6 +116,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/webhooks/razorpay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["razorpay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/user/wishlist/{productId}": {
         parameters: {
             query?: never;
@@ -158,6 +174,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["uploadImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rush": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run"];
         delete?: never;
         options?: never;
         head?: never;
@@ -420,6 +452,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/rush/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["latest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/products": {
         parameters: {
             query?: never;
@@ -524,22 +572,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getOrderHistory"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/internal/cleanup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["cleanup"];
         put?: never;
         post?: never;
         delete?: never;
@@ -853,6 +885,37 @@ export interface components {
             expiresAt: string;
             active: boolean;
         };
+        Answer: {
+            /** Format: int32 */
+            buyer: number;
+            /** @enum {string} */
+            outcome: "WON" | "REFUSED" | "FAILED";
+            /** Format: int64 */
+            ms: number;
+        };
+        RushResult: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: int32 */
+            buyers: number;
+            /** Format: int32 */
+            units: number;
+            /** Format: int32 */
+            won: number;
+            /** Format: int32 */
+            refused: number;
+            /** Format: int32 */
+            failed: number;
+            /** Format: int32 */
+            oversold: number;
+            /** Format: int32 */
+            stockLeft: number;
+            /** Format: int64 */
+            durationMs: number;
+            answers: components["schemas"]["Answer"][];
+        };
         ReviewRequest: {
             /** Format: int32 */
             rating: number;
@@ -954,9 +1017,9 @@ export interface components {
             review: components["schemas"]["ReviewResponse"];
         };
         CsrfToken: {
-            parameterName: string;
-            token: string;
             headerName: string;
+            token: string;
+            parameterName: string;
         };
         AdminStatsResponse: {
             /** Format: int64 */
@@ -1239,6 +1302,30 @@ export interface operations {
             };
         };
     };
+    razorpay: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Razorpay-Signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": string;
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     toggleWishlist: {
         parameters: {
             query?: never;
@@ -1328,6 +1415,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+        };
+    };
+    run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RushResult"];
                 };
             };
         };
@@ -1756,6 +1863,26 @@ export interface operations {
             };
         };
     };
+    latest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RushResult"];
+                };
+            };
+        };
+    };
     getAllProducts: {
         parameters: {
             query?: {
@@ -1931,30 +2058,6 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["OrderResponse"][];
-                };
-            };
-        };
-    };
-    cleanup: {
-        parameters: {
-            query?: never;
-            header?: {
-                Authorization?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": {
-                        [key: string]: unknown;
-                    };
                 };
             };
         };
