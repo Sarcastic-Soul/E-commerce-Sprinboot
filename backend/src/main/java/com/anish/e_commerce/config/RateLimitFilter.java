@@ -209,6 +209,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             capacity = AUTH_LIMIT;
             scope = "auth";
         } else if (
+            path.equals("/api/products") ||
             path.startsWith("/api/products/") ||
             path.startsWith("/api/product/")
         ) {

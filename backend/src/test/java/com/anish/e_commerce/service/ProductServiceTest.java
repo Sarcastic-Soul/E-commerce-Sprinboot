@@ -4,9 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.anish.e_commerce.config.TransactionRetrier;
+import com.anish.e_commerce.exception.BusinessException;
+import com.anish.e_commerce.exception.ResourceNotFoundException;
 import com.anish.e_commerce.model.Product;
 import com.anish.e_commerce.repo.ProductRepo;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.Date;
 import java.util.List;
@@ -16,10 +18,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @ExtendWith(MockitoExtension.class)
 public class ProductServiceTest {
@@ -29,6 +33,14 @@ public class ProductServiceTest {
 
     @Mock
     private ImageHandleService imageHandleService;
+
+    @Mock
+    private NotificationService notificationService;
+
+    @Spy
+    private TransactionRetrier transactions = new TransactionRetrier(
+        mock(PlatformTransactionManager.class)
+    );
 
     @InjectMocks
     private ProductService productService; // Injects the mocked repo into the service
@@ -94,11 +106,10 @@ public class ProductServiceTest {
     }
 
     @Test
-    void testUpdateProduct_WhenSetToUnavailable_QuantityIsZeroed()
-        throws IOException {
+    void testUpdateProduct_WhenSetToUnavailable_QuantityIsZeroed() {
         // Arrange
         // 1. The existing product in the DB has quantity 10 and is available
-        when(productRepo.findById(1)).thenReturn(Optional.of(dummyProduct));
+        when(productRepo.findByIdForUpdate(1)).thenReturn(Optional.of(dummyProduct));
 
         // 2. The new incoming request sets available to FALSE
         Product updateRequest = new Product(
@@ -120,7 +131,7 @@ public class ProductServiceTest {
         );
 
         // Act
-        Product result = productService.updateProduct(updateRequest);
+        Product result = productService.updateProduct(updateRequest, null);
 
         // Assert: The business logic should force the quantity to 0
         assertFalse(result.isAvailable());
@@ -133,12 +144,11 @@ public class ProductServiceTest {
     }
 
     @Test
-    void testUpdateProduct_WhenImageUrlChanges_OldImageIsDeleted()
-        throws IOException {
+    void testUpdateProduct_WhenImageUrlChanges_OldImageIsDeleted() {
         // Arrange
         String oldImageUrl = "http://old-image.com/duck.jpg";
         dummyProduct.setImageUrl(oldImageUrl);
-        when(productRepo.findById(1)).thenReturn(Optional.of(dummyProduct));
+        when(productRepo.findByIdForUpdate(1)).thenReturn(Optional.of(dummyProduct));
 
         // The update request comes in with a completely NEW image URL
         Product updateRequest = new Product(
@@ -159,7 +169,7 @@ public class ProductServiceTest {
         );
 
         // Act
-        productService.updateProduct(updateRequest);
+        productService.updateProduct(updateRequest, null);
 
         // Assert: Verify the ImageHandleService was told to delete the OLD image
         verify(imageHandleService, times(1)).deleteImageByUrl(oldImageUrl);
@@ -170,15 +180,67 @@ public class ProductServiceTest {
     void testDeleteProduct_SoftDeletesAndKeepsImage() {
         String imageUrl = "http://image-to-keep.com/duck.jpg";
         dummyProduct.setImageUrl(imageUrl);
-        when(productRepo.findById(1)).thenReturn(Optional.of(dummyProduct));
+        when(productRepo.deactivate(1)).thenReturn(1);
 
         productService.deleteProduct(1);
 
         // Orders still show this product, so neither the row nor its image goes.
-        assertFalse(dummyProduct.isActive());
-        verify(productRepo, times(1)).save(dummyProduct);
+        // Saving the whole row would overwrite stock a checkout just took.
+        verify(productRepo).deactivate(1);
+        verify(productRepo, never()).save(any(Product.class));
         verify(productRepo, never()).deleteById(anyInt());
         verify(imageHandleService, never()).deleteImageByUrl(anyString());
+
+        when(productRepo.deactivate(99)).thenReturn(0);
+        assertThrows(ResourceNotFoundException.class, () -> productService.deleteProduct(99));
+    }
+
+    private Product edit(boolean available, int quantity) {
+        return new Product(
+            1, "Test Duck", "A cool duck", "DuckCorp", new BigDecimal("19.99"),
+            Product.ProductCategory.TOYS_GAMES, new Date(), available, quantity, "url"
+        );
+    }
+
+    @Test
+    void testUpdateProduct_KeepsUnitsSoldWhileTheFormWasOpen() {
+        dummyProduct.setQuantity(7); // the form was opened at 10; three were sold since
+        when(productRepo.findByIdForUpdate(1)).thenReturn(Optional.of(dummyProduct));
+        when(productRepo.save(any(Product.class))).thenAnswer(i -> i.getArguments()[0]);
+
+        assertEquals(7, productService.updateProduct(edit(true, 10), 10).getQuantity());
+        assertEquals(12, productService.updateProduct(edit(true, 15), 10).getQuantity());
+        assertThrows(
+            BusinessException.class,
+            () -> productService.updateProduct(edit(true, 0), 20)
+        );
+        assertEquals(12, dummyProduct.getQuantity());
+    }
+
+    @Test
+    void testUpdateProduct_TellsSoldOutFromSwitchedOff() {
+        when(productRepo.findByIdForUpdate(1)).thenReturn(Optional.of(dummyProduct));
+        when(productRepo.save(any(Product.class))).thenAnswer(i -> i.getArguments()[0]);
+
+        // Sold out by buyers; the admin only edits the text.
+        dummyProduct.setQuantity(0);
+        dummyProduct.setAvailable(false);
+        dummyProduct.setSoldOut(true);
+        assertTrue(productService.updateProduct(edit(false, 0), 0).isSoldOut());
+
+        // The form showed stock and the admin unticked it: a real "switch off".
+        assertFalse(productService.updateProduct(edit(false, 5), 5).isSoldOut());
+    }
+
+    @Test
+    void testUpdateProduct_KeepsTheImageWhenNoneIsSent() {
+        when(productRepo.findByIdForUpdate(1)).thenReturn(Optional.of(dummyProduct));
+        when(productRepo.save(any(Product.class))).thenAnswer(i -> i.getArguments()[0]);
+        Product noImage = edit(true, 10);
+        noImage.setImageUrl(null);
+
+        assertEquals("url", productService.updateProduct(noImage, 10).getImageUrl());
+        verifyNoInteractions(imageHandleService);
     }
 
     @Test
@@ -198,9 +260,9 @@ public class ProductServiceTest {
     }
 
     @Test
-    void testUpdateProduct_ReplacesGalleryOnlyWhenSent() throws IOException {
+    void testUpdateProduct_ReplacesGalleryOnlyWhenSent() {
         dummyProduct.getImages().add("http://a.jpg");
-        when(productRepo.findById(1)).thenReturn(Optional.of(dummyProduct));
+        when(productRepo.findByIdForUpdate(1)).thenReturn(Optional.of(dummyProduct));
         when(productRepo.save(any(Product.class))).thenAnswer(i -> i.getArguments()[0]);
 
         Product noGallery = new Product(
@@ -208,7 +270,7 @@ public class ProductServiceTest {
             Product.ProductCategory.TOYS_GAMES, new Date(), true, 10, "url"
         );
         noGallery.setImages(null);
-        assertEquals(List.of("http://a.jpg"), productService.updateProduct(noGallery).getImages());
+        assertEquals(List.of("http://a.jpg"), productService.updateProduct(noGallery, null).getImages());
 
         Product withGallery = new Product(
             1, "Test Duck", "A cool duck", "DuckCorp", new BigDecimal("19.99"),
@@ -217,7 +279,7 @@ public class ProductServiceTest {
         withGallery.setImages(List.of(" http://b.jpg ", "", "http://b.jpg", "http://c.jpg"));
         assertEquals(
             List.of("http://b.jpg", "http://c.jpg"),
-            productService.updateProduct(withGallery).getImages()
+            productService.updateProduct(withGallery, null).getImages()
         );
     }
 }

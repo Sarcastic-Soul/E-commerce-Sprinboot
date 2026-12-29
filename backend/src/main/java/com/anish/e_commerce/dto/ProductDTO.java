@@ -33,6 +33,9 @@ public class ProductDTO {
     @Min(value = 0, message = "Quantity cannot be negative")
     private int quantity;
 
+    // Update only: the quantity the form was opened with; see ProductService.updateProduct.
+    private Integer originalQuantity;
+
     private String imageUrl;
 
     // Extra gallery images; null leaves the current gallery untouched on update.

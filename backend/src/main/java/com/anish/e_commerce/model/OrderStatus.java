@@ -4,8 +4,7 @@ import java.util.Set;
 
 /**
  * PENDING -> PAID -> SHIPPED -> DELIVERED, with CANCELLED / REJECTED / EXPIRED as
- * side exits. Stored as STRING; the legacy value COMPLETED is rewritten to PAID at
- * startup by LegacyOrderStatusMigration.
+ * side exits. Stored as STRING.
  */
 public enum OrderStatus {
     PENDING,

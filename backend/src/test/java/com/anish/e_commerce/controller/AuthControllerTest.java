@@ -9,7 +9,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.anish.e_commerce.jwt.JwtCookieProperties;
 import com.anish.e_commerce.jwt.JwtUtil;
-import com.anish.e_commerce.model.RefreshToken;
 import com.anish.e_commerce.model.User;
 import com.anish.e_commerce.repo.UserRepo;
 import com.anish.e_commerce.service.RefreshTokenService;
@@ -144,13 +143,7 @@ class AuthControllerTest {
             Optional.of(user("alice", Set.of("USER")))
         );
         when(jwtUtil.generateToken(eq("alice"), any())).thenReturn("access.jwt.token");
-        when(refreshTokenService.createRefreshToken(1L)).thenReturn(
-            RefreshToken.builder()
-                .token("refresh-token-value")
-                .userId(1L)
-                .expiresAt(java.time.Instant.now().plusSeconds(604800))
-                .build()
-        );
+        when(refreshTokenService.createRefreshToken(1L)).thenReturn("refresh-token-value");
 
         var result = mockMvc
             .perform(
@@ -197,17 +190,8 @@ class AuthControllerTest {
 
     @Test
     void refresh_IssuesNewAccessTokenForAValidRefreshCookie() throws Exception {
-        when(refreshTokenService.findByToken("refresh-token-value")).thenReturn(
-            Optional.of(
-                RefreshToken.builder()
-                    .token("refresh-token-value")
-                    .userId(1L)
-                    .expiresAt(java.time.Instant.now().plusSeconds(604800))
-                    .build()
-            )
-        );
-        when(refreshTokenService.verifyExpiration(any())).thenAnswer(
-            i -> i.getArgument(0)
+        when(refreshTokenService.rotate("refresh-token-value")).thenReturn(
+            Optional.of(new RefreshTokenService.Rotated(1L, "next-refresh-token"))
         );
         when(userRepo.findById(1L)).thenReturn(
             Optional.of(user("alice", Set.of("USER")))
@@ -230,11 +214,13 @@ class AuthControllerTest {
 
         List<String> setCookies = result.getResponse().getHeaders("Set-Cookie");
         assertCookiePresent(setCookies, "access_token=new.access.token");
+        // Each refresh token is good for one use; the browser gets the next one.
+        assertCookiePresent(setCookies, "refresh_token=next-refresh-token");
     }
 
     @Test
     void refresh_RejectsUnknownOrExpiredToken() throws Exception {
-        when(refreshTokenService.findByToken("stale")).thenReturn(Optional.empty());
+        when(refreshTokenService.rotate("stale")).thenReturn(Optional.empty());
 
         mockMvc
             .perform(

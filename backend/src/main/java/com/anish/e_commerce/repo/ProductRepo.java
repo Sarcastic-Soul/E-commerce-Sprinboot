@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -62,6 +64,14 @@ public interface ProductRepo extends JpaRepository<Product, Integer> {
     List<Product> findAllByOrderByIdAsc();
 
     /**
+     * For admin edits: holds the row until commit, so a checkout cannot take stock
+     * between reading the quantity and writing it back.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Product p WHERE p.id = :id")
+    Optional<Product> findByIdForUpdate(@Param("id") int id);
+
+    /**
      * Atomic reserve: the WHERE re-checks stock in the same statement that takes it,
      * so two checkouts racing for the last unit cannot both succeed (a read-then-write
      * in Java could). Returns 0 when the stock is not there.
@@ -75,13 +85,21 @@ public interface ProductRepo extends JpaRepository<Product, Integer> {
 
     @Modifying
     @Query(
-        "UPDATE Product p SET p.available = false WHERE p.id = :id AND p.quantity <= 0"
+        "UPDATE Product p SET p.available = false, p.soldOut = true " +
+            "WHERE p.id = :id AND p.quantity <= 0 AND p.available = true"
     )
     int markSoldOutIfEmpty(@Param("id") int id);
 
     @Modifying
+    @Query("UPDATE Product p SET p.active = false WHERE p.id = :id")
+    int deactivate(@Param("id") int id);
+
+    /** Puts a sold-out product back on sale; one an admin switched off stays off. */
+    @Modifying
     @Query(
-        "UPDATE Product p SET p.quantity = p.quantity + :qty, p.available = true WHERE p.id = :id"
+        "UPDATE Product p SET p.quantity = p.quantity + :qty, " +
+            "p.available = CASE WHEN p.soldOut = true THEN true ELSE p.available END, " +
+            "p.soldOut = false WHERE p.id = :id"
     )
     int restoreStock(@Param("id") int id, @Param("qty") int qty);
 

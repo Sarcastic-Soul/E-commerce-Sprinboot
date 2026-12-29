@@ -13,11 +13,18 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * Stored in Postgres. It used to live in Redis with a TTL; Redis is gone, so
- * expiry is now an explicit column, checked on use and swept by the cleanup job.
+ * One use of a login session. Only the SHA-256 of the token is stored, so a leaked
+ * database cannot be used to sign in. Each refresh replaces the token; every token
+ * from the same login shares a family, which is revoked together.
  */
 @Entity
-@Table(name = "refresh_tokens", indexes = @Index(name = "idx_refresh_tokens_user_id", columnList = "userId"))
+@Table(
+    name = "refresh_tokens",
+    indexes = {
+        @Index(name = "idx_refresh_tokens_user_id", columnList = "user_id"),
+        @Index(name = "idx_refresh_tokens_family_id", columnList = "family_id"),
+    }
+)
 @Getter
 @Setter
 @Builder
@@ -26,14 +33,20 @@ import lombok.Setter;
 public class RefreshToken {
 
     @Id
-    @Column(length = 64)
-    private String token;
+    @Column(name = "token_hash", length = 64)
+    private String tokenHash;
+
+    @Column(nullable = false, length = 36)
+    private String familyId;
 
     @Column(nullable = false)
     private Long userId;
 
     @Column(nullable = false)
     private Instant expiresAt;
+
+    /** When this token was swapped for a new one; null while it is the current one. */
+    private Instant rotatedAt;
 
     public boolean isExpired() {
         return expiresAt.isBefore(Instant.now());

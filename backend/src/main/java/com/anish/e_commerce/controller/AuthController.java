@@ -4,7 +4,6 @@ import com.anish.e_commerce.dto.ApiErrorResponse;
 import com.anish.e_commerce.exception.ResourceNotFoundException;
 import com.anish.e_commerce.jwt.JwtCookieProperties;
 import com.anish.e_commerce.jwt.JwtUtil;
-import com.anish.e_commerce.model.RefreshToken;
 import com.anish.e_commerce.model.User;
 import com.anish.e_commerce.repo.UserRepo;
 import com.anish.e_commerce.service.RefreshTokenService;
@@ -83,10 +82,11 @@ public class AuthController {
                 .orElseThrow(() ->
                     new ResourceNotFoundException("User not found")
                 );
-            RefreshToken refreshToken = refreshTokenService.createRefreshToken(
-                user.getId()
+            issueTokens(
+                httpResponse,
+                user,
+                refreshTokenService.createRefreshToken(user.getId())
             );
-            issueTokens(httpResponse, user, refreshToken.getToken());
 
             return ResponseEntity.ok(userInfo(user.getUsername(), user.getRoles()));
         } catch (AuthenticationException e) {
@@ -108,11 +108,9 @@ public class AuthController {
             );
         }
 
-        Optional<RefreshToken> stored = refreshTokenService
-            .findByToken(refreshToken)
-            .map(refreshTokenService::verifyExpiration);
+        Optional<RefreshTokenService.Rotated> rotated = refreshTokenService.rotate(refreshToken);
 
-        if (stored.isEmpty()) {
+        if (rotated.isEmpty()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
                 errorBody(
                     HttpStatus.FORBIDDEN,
@@ -123,9 +121,9 @@ public class AuthController {
         }
 
         User user = repo
-            .findById(stored.get().getUserId())
+            .findById(rotated.get().userId())
             .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        issueTokens(httpResponse, user, refreshToken);
+        issueTokens(httpResponse, user, rotated.get().token());
         return ResponseEntity.ok(userInfo(user.getUsername(), user.getRoles()));
     }
 

@@ -27,6 +27,7 @@ COPY --from=build /app/extracted ./
 RUN java -XX:AOTCacheOutput=app.aot -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xmx384m \
     -Dspring.context.exit=onRefresh \
     -Dspring.jpa.hibernate.ddl-auto=none \
+    -Dspring.flyway.enabled=false \
     -Dspring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false \
     -Dspring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect \
     -DDB_URL=jdbc:postgresql://localhost:5432/training -DDB_USER=x -DDB_PASS=x \

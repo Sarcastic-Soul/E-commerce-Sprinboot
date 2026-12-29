@@ -1,6 +1,7 @@
 package com.anish.e_commerce.model;
 
 import jakarta.persistence.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -9,6 +10,8 @@ import java.util.List;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.BatchSize;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Data
@@ -17,6 +20,8 @@ public class Product implements Serializable {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    // bigint in the database: Aurora DSQL only has bigint identity columns.
+    @JdbcTypeCode(SqlTypes.BIGINT)
     private int id;
 
     private String name;
@@ -33,18 +38,24 @@ public class Product implements Serializable {
 
     private boolean available;
     private int quantity;
+
+    // True when the last sale switched `available` off, false when an admin did.
+    // Returned stock puts a sold-out product back on sale, never a disabled one.
+    @JsonIgnore
+    @Column(nullable = false)
+    private boolean soldOut;
+
     private String imageUrl;
 
     // Soft delete: order history still points at the row, so it is hidden, not removed.
-    // The column defaults let `ddl-auto=update` add these to a table that has rows.
-    @Column(columnDefinition = "boolean default true not null")
+    @Column(nullable = false)
     private boolean active = true;
 
     // Denormalised from reviews so listing/sorting by rating needs no join.
-    @Column(columnDefinition = "double precision default 0 not null")
+    @Column(nullable = false)
     private double averageRating;
 
-    @Column(columnDefinition = "integer default 0 not null")
+    @Column(nullable = false)
     private int reviewCount;
 
     // Extra gallery images; the main one stays in imageUrl. EAGER because the

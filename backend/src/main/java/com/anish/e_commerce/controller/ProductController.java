@@ -110,7 +110,7 @@ public class ProductController {
     public ResponseEntity<Product> updateProduct(
         @PathVariable int id,
         @Valid @RequestBody ProductDTO productDto
-    ) throws IOException {
+    ) {
         // Map DTO to Entity
         Product product = new Product();
         product.setId(id); // Ensure the ID is set for the update
@@ -125,7 +125,7 @@ public class ProductController {
         // null (not sent) keeps the current gallery; see ProductService.updateProduct.
         product.setImages(productDto.getImages());
 
-        return ResponseEntity.ok(productService.updateProduct(product));
+        return ResponseEntity.ok(productService.updateProduct(product, productDto.getOriginalQuantity()));
     }
 
     @DeleteMapping("/product/{id}")

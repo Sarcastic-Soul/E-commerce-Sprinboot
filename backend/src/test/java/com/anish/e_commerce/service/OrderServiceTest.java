@@ -4,9 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.anish.e_commerce.config.TransactionRetrier;
 import com.anish.e_commerce.dto.OrderResponse;
 import com.anish.e_commerce.dto.PlaceOrderRequest;
 import com.anish.e_commerce.exception.BusinessException;
+import com.anish.e_commerce.exception.PaymentGatewayException;
 import com.anish.e_commerce.exception.ResourceNotFoundException;
 import com.anish.e_commerce.model.*;
 import com.anish.e_commerce.repo.OrderRepo;
@@ -20,7 +22,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @ExtendWith(MockitoExtension.class)
 public class OrderServiceTest {
@@ -45,6 +49,17 @@ public class OrderServiceTest {
 
     @Mock
     private NotificationService notificationService;
+
+    @Mock
+    private RefundService refundService;
+
+    // The real retry loop around a do-nothing transaction manager.
+    @Spy
+    private TransactionRetrier transactions = new TransactionRetrier(
+        mock(PlatformTransactionManager.class)
+    );
+
+    private static final String KEY = "checkout-key-1";
 
     @InjectMocks
     private OrderService orderService;
@@ -101,6 +116,7 @@ public class OrderServiceTest {
             Order o = i.getArgument(0);
             if (o.getId() == null) {
                 o.setId(42L);
+                lenient().when(orderRepo.findById(42L)).thenReturn(Optional.of(o));
             }
             return o;
         });
@@ -120,7 +136,7 @@ public class OrderServiceTest {
             paymentService.createRazorpayOrder(any(BigDecimal.class), eq("42"))
         ).thenReturn("order_rzp_123");
 
-        OrderResponse created = orderService.placeOrder("testuser", request(null));
+        OrderResponse created = orderService.placeOrder("testuser", request(null), KEY);
 
         assertEquals(OrderStatus.PENDING, created.status());
         assertEquals("testuser", created.username());
@@ -163,7 +179,7 @@ public class OrderServiceTest {
         when(paymentService.createRazorpayOrder(any(BigDecimal.class), eq("42")))
             .thenReturn("order_rzp_123");
 
-        OrderResponse created = orderService.placeOrder("testuser", request("welcome10"));
+        OrderResponse created = orderService.placeOrder("testuser", request("welcome10"), KEY);
 
         assertEquals("WELCOME10", created.couponCode());
         assertEquals(new BigDecimal("20.00"), created.discount());
@@ -178,7 +194,7 @@ public class OrderServiceTest {
 
         BusinessException exception = assertThrows(
             BusinessException.class,
-            () -> orderService.placeOrder("testuser", request(null))
+            () -> orderService.placeOrder("testuser", request(null), KEY)
         );
 
         assertEquals("Cart is empty", exception.getMessage());
@@ -195,7 +211,7 @@ public class OrderServiceTest {
 
         assertThrows(
             ResourceNotFoundException.class,
-            () -> orderService.placeOrder("testuser", request(null))
+            () -> orderService.placeOrder("testuser", request(null), KEY)
         );
         verify(productRepo, never()).reserveStock(anyInt(), anyInt());
     }
@@ -205,16 +221,17 @@ public class OrderServiceTest {
         testCart.getItems().add(testCartItem);
         when(cartService.getCartByUsername("testuser")).thenReturn(testCart);
         when(addressService.getOwned(5L, "testuser")).thenReturn(testAddress);
+        stubOrderSave();
         // Someone else took the stock between the cart and this checkout.
         when(productRepo.reserveStock(1, 2)).thenReturn(0);
 
         BusinessException exception = assertThrows(
             BusinessException.class,
-            () -> orderService.placeOrder("testuser", request(null))
+            () -> orderService.placeOrder("testuser", request(null), KEY)
         );
 
+        // The order row saved just before is rolled back with it; OrderFlowIntegrationTest checks that.
         assertEquals("Duck Keyboard is out of stock", exception.getMessage());
-        verify(orderRepo, never()).save(any(Order.class));
         verifyNoInteractions(paymentService);
     }
 
@@ -227,11 +244,47 @@ public class OrderServiceTest {
 
         BusinessException exception = assertThrows(
             BusinessException.class,
-            () -> orderService.placeOrder("testuser", request(null))
+            () -> orderService.placeOrder("testuser", request(null), KEY)
         );
 
         assertTrue(exception.getMessage().contains("no longer available"));
         verify(productRepo, never()).reserveStock(anyInt(), anyInt());
+    }
+
+    @Test
+    void testPlaceOrder_RepeatedRequestReturnsTheFirstOrder() {
+        Order first = order(OrderStatus.PENDING, 2);
+        when(orderRepo.findByUser_UsernameAndIdempotencyKey("testuser", KEY))
+            .thenReturn(Optional.of(first));
+
+        OrderResponse repeated = orderService.placeOrder("testuser", request(null), KEY);
+
+        assertEquals(42L, repeated.id());
+        assertEquals("order_rzp_123", repeated.razorpayOrderId());
+        verify(productRepo, never()).reserveStock(anyInt(), anyInt());
+        verifyNoInteractions(paymentService, cartService);
+    }
+
+    @Test
+    void testPlaceOrder_ReleasesStockWhenRazorpayFails() throws Exception {
+        testCart.getItems().add(testCartItem);
+        when(cartService.getCartByUsername("testuser")).thenReturn(testCart);
+        when(addressService.getOwned(5L, "testuser")).thenReturn(testAddress);
+        when(productRepo.reserveStock(1, 2)).thenReturn(1);
+        stubOrderSave();
+        when(paymentService.createRazorpayOrder(any(), any())).thenThrow(
+            new com.razorpay.RazorpayException("down")
+        );
+
+        assertThrows(
+            PaymentGatewayException.class,
+            () -> orderService.placeOrder("testuser", request(null), KEY)
+        );
+
+        Order released = orderRepo.findById(42L).orElseThrow();
+        assertEquals(OrderStatus.REJECTED, released.getStatus());
+        assertNull(released.getIdempotencyKey(), "the same key must be usable again");
+        verify(productRepo).restoreStock(1, 2);
     }
 
     // ---------- processSuccessfulPayment: commits the order ----------
@@ -294,6 +347,22 @@ public class OrderServiceTest {
     }
 
     @Test
+    void testProcessSuccessfulPayment_RefundsASecondPaymentForAPaidOrder() {
+        Order order = order(OrderStatus.PAID, 2);
+        order.setRazorpayPaymentId("pay_1");
+        when(orderRepo.findByRazorpayOrderId("order_rzp_123")).thenReturn(
+            Optional.of(order)
+        );
+
+        orderService.processSuccessfulPayment("order_rzp_123", "pay_1", "testuser");
+        verifyNoInteractions(refundService);
+
+        orderService.processSuccessfulPayment("order_rzp_123", "pay_2", "testuser");
+        verify(refundService).request(order, "pay_2");
+        assertEquals("pay_1", order.getRazorpayPaymentId());
+    }
+
+    @Test
     void testProcessSuccessfulPayment_OnExpiredOrderRefundsAndFails() {
         Order order = order(OrderStatus.EXPIRED, 2);
         when(orderRepo.findByRazorpayOrderId("order_rzp_123")).thenReturn(
@@ -306,7 +375,8 @@ public class OrderServiceTest {
         );
 
         assertEquals(OrderStatus.EXPIRED, order.getStatus());
-        verify(paymentService).refund("pay_1", new BigDecimal("200.00"));
+        verify(refundService).request(order, "pay_1");
+        verify(refundService).attempt("pay_1");
         verify(cartService, never()).clearCart(anyString());
     }
 
@@ -376,7 +446,7 @@ public class OrderServiceTest {
         assertNotNull(result.cancelledAt());
         assertFalse(result.canCancel());
         verify(productRepo).restoreStock(1, 2);
-        verify(paymentService, never()).refund(anyString(), any());
+        verifyNoInteractions(refundService);
         verify(notificationService).notifyUser(eq(testUser), contains("cancelled"));
     }
 
@@ -386,12 +456,15 @@ public class OrderServiceTest {
         order.setRazorpayPaymentId("pay_1");
         when(orderRepo.findById(42L)).thenReturn(Optional.of(order));
         when(orderRepo.save(order)).thenReturn(order);
-        when(paymentService.refund("pay_1", new BigDecimal("200.00"))).thenReturn(false);
+        when(refundService.attempt("pay_1")).thenReturn(false);
 
         OrderResponse result = orderService.cancelOrder(42L, "testuser");
 
         assertEquals(OrderStatus.CANCELLED, result.status());
-        verify(paymentService).refund("pay_1", new BigDecimal("200.00"));
+        // What is owed is saved before Razorpay is asked, so it can be retried.
+        var inOrder = inOrder(refundService);
+        inOrder.verify(refundService).request(order, "pay_1");
+        inOrder.verify(refundService).attempt("pay_1");
         verify(productRepo).restoreStock(1, 2);
     }
 

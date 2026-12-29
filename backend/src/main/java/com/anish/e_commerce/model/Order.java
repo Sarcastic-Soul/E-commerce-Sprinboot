@@ -21,7 +21,12 @@ import org.hibernate.annotations.BatchSize;
         ),
         // Admin filter and the PENDING-expiry sweep both look orders up by status.
         @Index(name = "idx_orders_status", columnList = "status"),
-    }
+    },
+    // The database, not Java, decides which of two identical requests wins.
+    uniqueConstraints = @UniqueConstraint(
+        name = "uk_orders_user_idempotency_key",
+        columnNames = { "user_id", "idempotency_key" }
+    )
 )
 @Getter
 @Setter
@@ -35,9 +40,8 @@ public class Order {
 
     // Optimistic lock: the expiry sweep, a payment callback and a cancel can race on
     // the same PENDING order, and each of them moves stock. Only one may win.
-    // The default lets `ddl-auto=update` add the column to a table that has rows.
     @Version
-    @Column(columnDefinition = "bigint default 0 not null")
+    @Column(nullable = false)
     private long version;
 
     @ManyToOne
@@ -60,6 +64,12 @@ public class Order {
     private LocalDateTime shippedAt;
     private LocalDateTime deliveredAt;
     private LocalDateTime cancelledAt;
+
+    // Sent by the client with each checkout; a repeated request finds this order
+    // instead of reserving stock again. Null once a checkout that never reached
+    // Razorpay is released, so the same key can be used to try again.
+    @Column(name = "idempotency_key", length = 64)
+    private String idempotencyKey;
 
     private String razorpayOrderId;
 

@@ -18,6 +18,11 @@ public interface RefreshTokenRepo extends JpaRepository<RefreshToken, String> {
 
     @Transactional
     @Modifying
+    @Query("delete from RefreshToken t where t.familyId = :familyId")
+    int deleteByFamilyId(String familyId);
+
+    @Transactional
+    @Modifying
     @Query("delete from RefreshToken t where t.expiresAt < :now")
     int deleteExpired(Instant now);
 }

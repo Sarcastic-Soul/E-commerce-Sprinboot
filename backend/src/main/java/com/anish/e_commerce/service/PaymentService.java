@@ -38,13 +38,20 @@ public class PaymentService {
     }
 
     /**
-     * Best effort: a failed refund (test keys, network, already refunded) is logged
-     * and reported as false, never thrown — the caller's cancel must still go through.
+     * Gives the money back; safe to call again for the same payment. Asks Razorpay
+     * first what was already refunded, because an earlier call may have worked even
+     * though we never saw its answer. A failure is logged and reported as false,
+     * never thrown: RefundService tries again later.
      */
     public boolean refund(String paymentId, BigDecimal amount) {
         try {
+            int subunits = toSubunits(amount);
+            Object refunded = razorpayClient.payments.fetch(paymentId).get("amount_refunded");
+            if (refunded instanceof Number n && n.intValue() >= subunits) {
+                return true;
+            }
             JSONObject request = new JSONObject();
-            request.put("amount", toSubunits(amount));
+            request.put("amount", subunits);
             razorpayClient.payments.refund(paymentId, request);
             log.info("Refunded payment {} ({})", paymentId, amount);
             return true;

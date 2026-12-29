@@ -26,6 +26,11 @@ public interface OrderRepo extends JpaRepository<Order, Long> {
 
     Optional<Order> findByRazorpayOrderId(String razorpayOrderId);
 
+    Optional<Order> findByUser_UsernameAndIdempotencyKey(
+        String username,
+        String idempotencyKey
+    );
+
     Page<Order> findByStatus(OrderStatus status, Pageable pageable);
 
     List<Order> findByStatusAndCreatedAtBefore(
