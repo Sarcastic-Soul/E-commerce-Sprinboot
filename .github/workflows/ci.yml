@@ -1,7 +1,6 @@
-name: CI
+name: CI and deploy
 
-# Vercel deploys on push through its GitHub integration.
-# This workflow only checks that the code builds and the tests pass.
+# Tests every push and pull request. A push to main that passes is deployed to AWS.
 on:
     push:
         branches: [main]
@@ -43,3 +42,59 @@ jobs:
             - run: pnpm install --frozen-lockfile
             - run: pnpm lint
             - run: pnpm build
+
+    deploy:
+        name: Deploy to AWS
+        needs: [backend, frontend]
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ROLE_ARN != ''
+        runs-on: ubuntu-latest
+        # One deploy at a time, and never stop one halfway.
+        concurrency:
+            group: deploy-prod
+            cancel-in-progress: false
+        permissions:
+            contents: read
+            id-token: write # swapped for short-lived AWS credentials; no keys are stored
+        env:
+            AWS_REGION: ap-south-1
+        steps:
+            - uses: actions/checkout@v5
+            - uses: actions/setup-java@v5
+              with:
+                  distribution: temurin
+                  java-version: "25"
+                  cache: maven
+            - uses: pnpm/action-setup@v4
+              with:
+                  package_json_file: frontend/package.json
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: "26"
+                  cache: pnpm
+                  cache-dependency-path: frontend/pnpm-lock.yaml
+            - uses: aws-actions/setup-sam@v2
+              with:
+                  use-installer: true
+            - run: mvn -B -ntp package -Plambda -DskipTests
+              working-directory: backend
+            - run: pnpm install --frozen-lockfile && pnpm build
+              working-directory: frontend
+            - uses: aws-actions/configure-aws-credentials@v5
+              with:
+                  role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+                  aws-region: ${{ env.AWS_REGION }}
+            # The schema goes first, so a migration must also suit the code still running.
+            - name: Migrate the database
+              run: |
+                  endpoint=$(aws cloudformation describe-stacks --stack-name brutshop-prod-data \
+                      --query "Stacks[0].Outputs[?OutputKey=='DatabaseEndpoint'].OutputValue" --output text)
+                  java -cp "backend/target/lambda:backend/target/lambda/lib/*" com.anish.e_commerce.lambda.Migrate "$endpoint"
+            - name: Deploy the app
+              run: |
+                  sam deploy -t infra/app.yaml --stack-name brutshop-prod \
+                      --s3-bucket ${{ vars.ARTIFACT_BUCKET }} --s3-prefix app \
+                      --role-arn ${{ vars.STACK_ROLE_ARN }} --capabilities CAPABILITY_IAM \
+                      --no-confirm-changeset --no-fail-on-empty-changeset --no-progressbar \
+                      --parameter-overrides Stage=prod Release=${{ github.sha }}-${{ github.run_attempt }}
+            - name: Publish the site
+              run: infra/publish-site.sh brutshop-prod

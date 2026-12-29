@@ -1,0 +1,132 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Lets GitHub Actions on the main branch deploy BrutShop, without stored AWS keys. Deployed once, by hand.
+
+Parameters:
+  Repo:
+    Type: String
+    Default: Sarcastic-Soul/E-commerce-Sprinboot
+
+Resources:
+  GitHub:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  Artifacts:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules: [{ Id: expire, Status: Enabled, ExpirationInDays: 30 }]
+      Tags: [{ Key: project, Value: brutshop }]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: brutshop-github-deploy
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHub }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${Repo}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:DeleteChangeSet
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:GetTemplate
+                  - cloudformation:GetTemplateSummary
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/brutshop-prod*/*"
+                  - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31"
+              - { Effect: Allow, Action: "cloudformation:GetTemplateSummary", Resource: "*" }
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt StackRole.Arn
+                Condition: { StringEquals: { "iam:PassedToService": cloudformation.amazonaws.com } }
+              - { Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Artifacts.Arn}/*" }
+              - { Effect: Allow, Action: ["s3:ListBucket", "s3:GetBucketLocation"], Resource: [!GetAtt Artifacts.Arn, !Sub "arn:${AWS::Partition}:s3:::brutshop-prod-site-*"] }
+              - { Effect: Allow, Action: ["s3:PutObject", "s3:DeleteObject"], Resource: !Sub "arn:${AWS::Partition}:s3:::brutshop-prod-site-*/*" }
+              - { Effect: Allow, Action: "dsql:DbConnectAdmin", Resource: !Sub "arn:${AWS::Partition}:dsql:${AWS::Region}:${AWS::AccountId}:cluster/*", Condition: { StringEquals: { "aws:ResourceTag/Name": brutshop-prod } } }
+              - { Effect: Allow, Action: "cloudfront:CreateInvalidation", Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*", Condition: { StringEquals: { "aws:ResourceTag/project": brutshop } } }
+
+  # What CloudFormation itself may do while it updates the app stack.
+  StackRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: brutshop-cloudformation
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: cloudformation.amazonaws.com }, Action: "sts:AssumeRole" }
+      Policies:
+        - PolicyName: app-stack
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "lambda:*"
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:brutshop-*"
+              # These have no name of ours in the ARN, or do not support one.
+              - Effect: Allow
+                Action:
+                  - "lambda:*EventSourceMapping*"
+                  - lambda:ListTags
+                  - lambda:TagResource
+                  - "apigateway:*"
+                  - "cloudfront:*"
+                  - logs:DescribeLogGroups
+                  - cloudwatch:DescribeAlarms
+                Resource: "*"
+              - { Effect: Allow, Action: "sqs:*", Resource: !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:brutshop-*" }
+              - { Effect: Allow, Action: "sns:*", Resource: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:brutshop-*" }
+              - { Effect: Allow, Action: "logs:*", Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/brutshop-*" }
+              - { Effect: Allow, Action: "cloudwatch:*", Resource: !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:brutshop-*" }
+              - { Effect: Allow, Action: "scheduler:*", Resource: [!Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/brutshop-*", !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/brutshop-*"] }
+              - { Effect: Allow, Action: "budgets:*", Resource: !Sub "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/brutshop-*" }
+              - { Effect: Allow, Action: "s3:*", Resource: !Sub "arn:${AWS::Partition}:s3:::brutshop-*" }
+              - { Effect: Allow, Action: "s3:GetObject", Resource: !Sub "${Artifacts.Arn}/*" }
+              - Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:UpdateRole
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:GetRolePolicy
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:PassRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/brutshop-prod-*"
+              - Effect: Allow
+                Action: cloudformation:CreateChangeSet
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31"
+
+Outputs:
+  DeployRoleArn: { Value: !GetAtt DeployRole.Arn }
+  StackRoleArn: { Value: !GetAtt StackRole.Arn }
+  ArtifactBucket: { Value: !Ref Artifacts }

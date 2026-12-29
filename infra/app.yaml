@@ -1,0 +1,425 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: BrutShop app - site, API, background jobs and alarms.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+    AllowedPattern: "[a-z]+"
+  Release:
+    Type: String
+    Default: manual
+    Description: Any value that differs per deploy, such as the commit and run number.
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Gets the alarms and the budget warnings. Empty means nobody does.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 5
+  MaxRequestsPerSecond:
+    Type: Number
+    Default: 50
+    Description: API Gateway answers 429 above this, which caps the bill.
+  ApiMemory:
+    Type: Number
+    Default: 2048
+  ReservedConcurrency:
+    Type: Number
+    Default: 0
+    Description: >-
+      Most API copies at once. 0 leaves it to the account limit; a new account only
+      has 10 in total, and AWS does not let a function reserve from those.
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+  HasReserved: !Not [!Equals [!Ref ReservedConcurrency, 0]]
+
+Globals:
+  Function:
+    Runtime: java25
+    Architectures: [arm64]
+    CodeUri: ../backend/target/lambda
+    AutoPublishAlias: live
+    SnapStart: { ApplyOn: PublishedVersions }
+    LoggingConfig: { LogFormat: JSON, ApplicationLogLevel: INFO, SystemLogLevel: INFO }
+    Tags: { project: brutshop }
+    Environment:
+      Variables:
+        JAVA_TOOL_OPTIONS: -XX:+TieredCompilation -XX:TieredStopAtLevel=1
+        # Secrets are read when a version is published. A new value here publishes one.
+        RELEASE: !Ref Release
+        SECRETS_PATH: !Sub "/brutshop/${Stage}/"
+        DB_DRIVER: software.amazon.dsql.jdbc.DSQLConnector
+        DB_URL: !Sub
+          - "jdbc:aws-dsql:postgresql://${Endpoint}/postgres"
+          - Endpoint: !ImportValue
+              Fn::Sub: "brutshop-${Stage}-database-endpoint"
+        DB_USER: admin
+        # One request at a time per copy, so more connections would sit unused.
+        DB_POOL_SIZE: "2"
+        DB_POOL_MIN_IDLE: "1"
+        DDL_AUTO: none
+        FLYWAY_ENABLED: "false"
+        SEED_ENABLED: "false"
+        CACHE_TYPE: none
+        APP_SCHEDULING_ENABLED: "false"
+        RATE_LIMIT_AUTH_STORE: database
+        CLIENT_IP_HEADER: x-real-ip
+        FORWARD_HEADERS: framework
+        JWT_COOKIE_SAME_SITE: Lax
+        IMAGE_BUCKET: !ImportValue
+          Fn::Sub: "brutshop-${Stage}-images"
+        JOB_QUEUE_URL: !Ref Jobs
+        JOB_QUEUE_ARN: !GetAtt Jobs.Arn
+        SCHEDULE_GROUP: !Ref OrderTimers
+        SCHEDULE_ROLE_ARN: !GetAtt SchedulerRole.Arn
+        ORIGIN_SECRET: !Select [2, !Split ["/", !Ref AWS::StackId]]
+
+Resources:
+  # ---------- API ----------
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: !Sub "brutshop-${Stage}"
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref MaxRequestsPerSecond
+        ThrottlingBurstLimit: !Ref MaxRequestsPerSecond
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      AutoPublishAliasAllProperties: true
+      Handler: com.anish.e_commerce.lambda.ApiHandler::handleRequest
+      MemorySize: !Ref ApiMemory
+      Timeout: 29 # API Gateway gives up at 30
+      ReservedConcurrentExecutions: !If [HasReserved, !Ref ReservedConcurrency, !Ref AWS::NoValue]
+      Policies: &policies
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: dsql:DbConnectAdmin
+              Resource: !ImportValue
+                Fn::Sub: "brutshop-${Stage}-database-arn"
+            - Effect: Allow
+              Action: ssm:GetParametersByPath
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/brutshop/${Stage}/"
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt Jobs.Arn
+            - Effect: Allow
+              Action: scheduler:CreateSchedule
+              Resource: !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${OrderTimers}/*"
+            - Effect: Allow
+              Action: iam:PassRole
+              Resource: !GetAtt SchedulerRole.Arn
+              Condition: { StringEquals: { "iam:PassedToService": scheduler.amazonaws.com } }
+            - Effect: Allow
+              Action: [s3:PutObject, s3:DeleteObject]
+              Resource: !Sub
+                - "arn:${AWS::Partition}:s3:::${Bucket}/images/*"
+                - Bucket: !ImportValue
+                    Fn::Sub: "brutshop-${Stage}-images"
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: "/{proxy+}", Method: ANY }
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiFunction}"
+      RetentionInDays: 14
+
+  # ---------- background jobs ----------
+  Jobs:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 360 # six times the worker's timeout
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt FailedJobs.Arn
+        maxReceiveCount: 5
+      Tags: [{ Key: project, Value: brutshop }]
+
+  FailedJobs:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+      Tags: [{ Key: project, Value: brutshop }]
+
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      AutoPublishAliasAllProperties: true
+      Handler: com.anish.e_commerce.lambda.WorkerHandler::handleRequest
+      MemorySize: 2048
+      Timeout: 60
+      Policies: *policies
+      Events:
+        Jobs:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt Jobs.Arn
+            BatchSize: 5
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            ScalingConfig: { MaximumConcurrency: 2 }
+
+  WorkerLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${WorkerFunction}"
+      RetentionInDays: 14
+
+  OrderTimers:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: !Sub "brutshop-${Stage}-orders"
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { "aws:SourceAccount": !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: send-jobs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: sqs:SendMessage, Resource: !GetAtt Jobs.Arn }
+
+  Housekeeping:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: Catches expired orders, refunds and old rows that the single jobs missed.
+      ScheduleExpression: rate(1 hour)
+      FlexibleTimeWindow: { Mode: FLEXIBLE, MaximumWindowInMinutes: 15 }
+      Target:
+        Arn: !GetAtt Jobs.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: '{"type":"HOUSEKEEPING"}'
+
+  # ---------- site ----------
+  Site:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags: [{ Key: project, Value: brutshop }]
+
+  BucketAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "brutshop-${Stage}"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  SitePolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Site
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub "${Site.Arn}/*"
+            Condition: &thisDistribution
+              StringEquals:
+                "aws:SourceArn": !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Cdn}"
+
+  ImagesPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !ImportValue
+        Fn::Sub: "brutshop-${Stage}-images"
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub
+              - "arn:${AWS::Partition}:s3:::${Bucket}/*"
+              - Bucket: !ImportValue
+                  Fn::Sub: "brutshop-${Stage}-images"
+            Condition: *thisDistribution
+
+  PageRouter:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "brutshop-${Stage}-pages"
+      AutoPublish: true
+      FunctionConfig: { Comment: Serve the app for page addresses, Runtime: cloudfront-js-2.0 }
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          // /product/12 is a page of the app; /assets/x.js is a file.
+          if (!request.uri.split("/").pop().includes(".")) request.uri = "/index.html";
+          return request;
+        }
+
+  ApiHeaders:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "brutshop-${Stage}-api"
+      AutoPublish: true
+      FunctionConfig: { Comment: Tell the API who is calling, Runtime: cloudfront-js-2.0 }
+      FunctionCode: |
+        function handler(event) {
+          var headers = event.request.headers;
+          // Overwrites whatever the caller sent under these names.
+          headers["x-real-ip"] = { value: event.viewer.ip };
+          headers["x-forwarded-host"] = { value: headers.host.value };
+          return event.request;
+        }
+
+  Cdn:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      Tags: [{ Key: project, Value: brutshop }]
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "brutshop ${Stage}"
+        HttpVersion: http2and3
+        PriceClass: PriceClass_200 # includes India
+        DefaultRootObject: index.html
+        Origins:
+          - Id: site
+            DomainName: !GetAtt Site.RegionalDomainName
+            OriginAccessControlId: !Ref BucketAccess
+            S3OriginConfig: { OriginAccessIdentity: "" }
+          - Id: images
+            DomainName: !Sub
+              - "${Bucket}.s3.${AWS::Region}.${AWS::URLSuffix}"
+              - Bucket: !ImportValue
+                  Fn::Sub: "brutshop-${Stage}-images"
+            OriginAccessControlId: !Ref BucketAccess
+            S3OriginConfig: { OriginAccessIdentity: "" }
+          - Id: api
+            DomainName: !Sub "${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
+            CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] }
+            OriginCustomHeaders:
+              - HeaderName: x-origin-secret
+                HeaderValue: !Select [2, !Split ["/", !Ref AWS::StackId]]
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # CachingOptimized
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # SecurityHeaders
+          FunctionAssociations:
+            - { EventType: viewer-request, FunctionARN: !GetAtt PageRouter.FunctionMetadata.FunctionARN }
+        CacheBehaviors:
+          - PathPattern: /images/*
+            TargetOriginId: images
+            ViewerProtocolPolicy: redirect-to-https
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            FunctionAssociations:
+              - { EventType: viewer-request, FunctionARN: !GetAtt ApiHeaders.FunctionMetadata.FunctionARN }
+          - PathPattern: /v3/api-docs*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            FunctionAssociations:
+              - { EventType: viewer-request, FunctionARN: !GetAtt ApiHeaders.FunctionMetadata.FunctionARN }
+          - PathPattern: /swagger-ui*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            FunctionAssociations:
+              - { EventType: viewer-request, FunctionARN: !GetAtt ApiHeaders.FunctionMetadata.FunctionARN }
+
+  # ---------- alarms ----------
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      Tags: [{ Key: project, Value: brutshop }]
+
+  AlertsByEmail:
+    Type: AWS::SNS::Subscription
+    Condition: HasEmail
+    Properties: { TopicArn: !Ref Alerts, Protocol: email, Endpoint: !Ref AlertEmail }
+
+  FailedJobAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A job failed five times and is waiting in the dead-letter queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt FailedJobs.QueueName }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+
+  ApiErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The API answered five or more requests with a server error in 5 minutes.
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions: [{ Name: ApiId, Value: !Ref HttpApi }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Condition: HasEmail
+    Properties:
+      Budget:
+        BudgetName: !Sub "brutshop-${Stage}"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  Url:
+    Value: !Sub "https://${Cdn.DomainName}"
+  SiteBucket:
+    Value: !Ref Site
+  DistributionId:
+    Value: !Ref Cdn
+  ApiFunction:
+    Value: !Ref ApiFunction
+  WorkerFunction:
+    Value: !Ref WorkerFunction
+  FailedJobsUrl:
+    Value: !Ref FailedJobs

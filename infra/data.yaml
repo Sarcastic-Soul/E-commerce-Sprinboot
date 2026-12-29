@@ -1,0 +1,51 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: BrutShop data - the database and the product images. Kept apart from the app so that no app deploy can delete them.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+    AllowedPattern: "[a-z]+"
+  Protect:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Block deletion of the database. false only for throwaway stages.
+
+Resources:
+  Database:
+    Type: AWS::DSQL::Cluster
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: !Ref Protect
+      Tags:
+        - { Key: Name, Value: !Sub "brutshop-${Stage}" }
+        - { Key: project, Value: brutshop }
+
+  Images:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - { Key: project, Value: brutshop }
+
+Outputs:
+  DatabaseId:
+    Value: !Ref Database
+    Export: { Name: !Sub "brutshop-${Stage}-database-id" }
+  DatabaseArn:
+    Value: !GetAtt Database.ResourceArn
+    Export: { Name: !Sub "brutshop-${Stage}-database-arn" }
+  DatabaseEndpoint:
+    Value: !Sub "${Database}.dsql.${AWS::Region}.on.aws"
+    Export: { Name: !Sub "brutshop-${Stage}-database-endpoint" }
+  ImageBucket:
+    Value: !Ref Images
+    Export: { Name: !Sub "brutshop-${Stage}-images" }
