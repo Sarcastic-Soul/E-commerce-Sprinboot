@@ -1,5 +1,7 @@
+import { isAxiosError } from "axios";
 import api from "../api/axios";
 import type { Order, PaymentConfig, PaymentVerifyResult } from "../api/types";
+import { errorMessage } from "./format";
 
 // Minimal typings for Razorpay's checkout.js (loaded from their CDN at runtime).
 interface RazorpaySuccess {
@@ -55,13 +57,40 @@ export function loadRazorpayScript(): Promise<boolean> {
     return scriptPromise;
 }
 
-async function markFailed(razorpayOrderId: string | null): Promise<void> {
+async function markFailed(razorpayOrderId: string): Promise<void> {
     try {
         await api.post("/payments/fail", {
             razorpay_order_id: razorpayOrderId,
         });
     } catch (err) {
         console.error("Failed to update order status", err);
+    }
+}
+
+const VERIFY_RETRY_DELAYS_MS = [1000, 2000, 4000];
+
+/** No answer, a server error, a clash or a rate limit: the same call can still work. */
+function worthRetrying(err: unknown): boolean {
+    if (!isAxiosError(err)) return false;
+    const status = err.response?.status;
+    return status === undefined || status >= 500 || status === 409 || status === 429;
+}
+
+/** The buyer has already paid here, so a dropped connection must not end it. */
+async function verifyPayment(response: RazorpaySuccess): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            await api.post<PaymentVerifyResult>("/payments/verify", {
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+            });
+            return;
+        } catch (err) {
+            const delay = VERIFY_RETRY_DELAYS_MS[attempt];
+            if (delay === undefined || !worthRetrying(err)) throw err;
+            await new Promise((resolve) => setTimeout(resolve, delay));
+        }
     }
 }
 
@@ -83,7 +112,8 @@ export function fetchKeyId(): Promise<string> {
  * `order.totalAmount` is already the discounted amount.
  *
  * onSuccess() runs after /payments/verify confirms; onFailure(message) runs when
- * the user closes the modal, the payment fails, or verification fails.
+ * the user closes the modal or verification fails. A declined card is neither: the
+ * modal stays open and lets the user try again on the same order.
  */
 export interface OpenRazorpayArgs {
     order: Order;
@@ -109,14 +139,8 @@ export function openRazorpay({
     }
     const razorpayOrderId = order.razorpayOrderId;
 
-    // payment.failed and ondismiss can both fire for one attempt; report once.
-    let settled = false;
-    const fail = async (message: string) => {
-        if (settled) return;
-        settled = true;
-        await markFailed(razorpayOrderId);
-        onFailure(message);
-    };
+    let paid = false;
+    let lastError: string | undefined;
 
     const options: RazorpayOptions = {
         key: keyId,
@@ -126,18 +150,19 @@ export function openRazorpay({
         description: `Order #${order.id}`,
         order_id: razorpayOrderId,
         handler: async (response) => {
-            settled = true;
+            paid = true;
             try {
-                const verifyRes = await api.post<PaymentVerifyResult>("/payments/verify", {
-                    razorpay_order_id: response.razorpay_order_id,
-                    razorpay_payment_id: response.razorpay_payment_id,
-                    razorpay_signature: response.razorpay_signature,
-                });
-                if (verifyRes.data.status === "success") onSuccess();
-                else onFailure("Payment verification failed");
-            } catch {
-                onFailure("Payment verification failed");
+                await verifyPayment(response);
+            } catch (err) {
+                onFailure(
+                    errorMessage(
+                        err,
+                        "We could not confirm your payment yet. Check My Orders before paying again.",
+                    ),
+                );
+                return;
             }
+            onSuccess();
         },
         prefill: {
             name: order.shippingAddress?.fullName || username || "Guest",
@@ -146,13 +171,19 @@ export function openRazorpay({
         },
         theme: { color: darkMode ? "#1f2937" : "#000000" },
         modal: {
-            ondismiss: () => void fail("Payment cancelled"),
+            ondismiss: () => {
+                if (paid) return;
+                // Wait for the stock to be released before Pay can be pressed again.
+                void markFailed(razorpayOrderId).then(() =>
+                    onFailure(lastError ?? "Payment cancelled"),
+                );
+            },
         },
     };
 
     const paymentObject = new Razorpay(options);
-    paymentObject.on("payment.failed", (response) =>
-        void fail(response.error?.description || "Payment failed"),
-    );
+    paymentObject.on("payment.failed", (response) => {
+        lastError = response.error?.description ?? "Payment failed";
+    });
     paymentObject.open();
 }

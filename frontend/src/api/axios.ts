@@ -28,6 +28,16 @@ const AUTH_ENDPOINTS = [
     "/auth/logout",
 ];
 
+// Each refresh token is good for one use, so requests that hit a 401 together
+// share a single refresh instead of each sending their own.
+let refreshing: Promise<unknown> | null = null;
+function refreshSession(): Promise<unknown> {
+    refreshing ??= api.post("/auth/refresh").finally(() => {
+        refreshing = null;
+    });
+    return refreshing;
+}
+
 // Handle token expiration and refresh
 api.interceptors.response.use(
     (response) => response,
@@ -48,7 +58,7 @@ api.interceptors.response.use(
             try {
                 // The refresh token travels as an httpOnly cookie; withCredentials
                 // is enough, there is nothing to read from storage or attach here.
-                await api.post("/auth/refresh");
+                await refreshSession();
 
                 // Retry the original request; the new access-token cookie is
                 // already attached automatically by the browser.

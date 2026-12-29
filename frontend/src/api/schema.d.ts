@@ -750,6 +750,8 @@ export interface components {
             available?: boolean;
             /** Format: int32 */
             quantity?: number;
+            /** Format: int32 */
+            originalQuantity?: number;
             imageUrl?: string;
             images?: string[];
         };
@@ -1426,7 +1428,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": Record<string, never>;
+                    "*/*": {
+                        [key: string]: string;
+                    };
                 };
             };
         };
@@ -1452,7 +1456,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": Record<string, never>;
+                    "*/*": {
+                        [key: string]: string;
+                    };
                 };
             };
         };
@@ -1482,7 +1488,9 @@ export interface operations {
     placeOrder: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };

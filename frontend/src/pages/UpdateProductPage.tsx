@@ -10,6 +10,7 @@ import { PRODUCT_CATEGORIES } from '../constants/categories';
 import GalleryUploader from '../components/GalleryUploader';
 import LoadingState from '../components/LoadingState';
 import ErrorState from '../components/ErrorState';
+import { errorMessage } from '../utils/format';
 import { productImage } from '../utils/image';
 
 // Price and quantity stay strings while the user types; they become numbers on submit.
@@ -35,6 +36,7 @@ export default function UpdateProduct() {
 
     const [image, setImage] = useState<File | null>(null);
     const [preview, setPreview] = useState<string | null>(null);
+    const [loadedQuantity, setLoadedQuantity] = useState<number>();
     const [loading, setLoading] = useState(true);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState('');
@@ -55,6 +57,7 @@ export default function UpdateProduct() {
                     quantity: String(p.quantity),
                     imageUrl: p.imageUrl ?? '',
                 });
+                setLoadedQuantity(p.quantity);
                 setImages(Array.isArray(p.images) ? p.images : []);
                 if (p.imageUrl) setPreview(productImage(p.imageUrl, 800));
                 setLoading(false);
@@ -100,6 +103,8 @@ export default function UpdateProduct() {
                 category: product.category,
                 available: product.available,
                 quantity: product.quantity === '' ? undefined : Number(product.quantity),
+                // Lets the server keep units that sold while this form was open.
+                originalQuantity: loadedQuantity,
                 imageUrl: product.imageUrl || undefined,
                 images,
             };
@@ -126,7 +131,7 @@ export default function UpdateProduct() {
 
             if (status === 403) toast.error('Not authorized.');
             else if (status === 404) toast.error('Product not found.');
-            else toast.error('Update failed.');
+            else toast.error(errorMessage(err, 'Update failed.'));
         } finally {
             setIsSubmitting(false);
         }

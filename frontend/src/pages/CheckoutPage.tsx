@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
@@ -28,7 +28,12 @@ import type {
     CartItem,
     CouponValidation,
     Order,
+    OrderStatus,
+    PlaceOrderRequest,
 } from "../api/types";
+
+/** Orders that can no longer be paid. */
+const CLOSED_STATUSES = new Set<OrderStatus>(["CANCELLED", "REJECTED", "EXPIRED"]);
 
 export default function CheckoutPage() {
     const { user } = useAuth();
@@ -81,6 +86,8 @@ export default function CheckoutPage() {
     const [checkingCoupon, setCheckingCoupon] = useState(false);
 
     const [paying, setPaying] = useState(false);
+    // One key per checkout: sending the same order again returns the first one.
+    const checkoutRef = useRef<{ details: string; key: string } | null>(null);
 
     const subtotal = cartItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
     const discount = coupon ? Number(coupon.discount) : 0;
@@ -125,6 +132,28 @@ export default function CheckoutPage() {
         setCouponError("");
     };
 
+    const placeOrder = async (body: PlaceOrderRequest): Promise<Order> => {
+        const details = JSON.stringify([
+            body,
+            cartItems.map((i) => [i.id, i.quantity, i.price]),
+        ]);
+        const send = async () => {
+            if (checkoutRef.current?.details !== details) {
+                checkoutRef.current = { details, key: crypto.randomUUID() };
+            }
+            const { data } = await api.post<Order>("/orders/place", body, {
+                headers: { "Idempotency-Key": checkoutRef.current.key },
+            });
+            return data;
+        };
+
+        const order = await send();
+        if (!CLOSED_STATUSES.has(order.status)) return order;
+        // That order was given up or timed out, so this is a new checkout.
+        checkoutRef.current = null;
+        return send();
+    };
+
     const handlePay = async () => {
         if (paying) return;
         if (!selectedId) {
@@ -145,15 +174,26 @@ export default function CheckoutPage() {
 
         let order: Order;
         try {
-            const { data } = await api.post<Order>("/orders/place", {
+            order = await placeOrder({
                 addressId: selectedId,
-                couponCode: coupon?.code ?? null,
+                couponCode: coupon?.code,
             });
-            order = data;
             void queryClient.invalidateQueries({ queryKey: ["orders"] });
         } catch (err) {
             toast.error(errorMessage(err, "Could not start checkout"));
             setPaying(false);
+            return;
+        }
+
+        const showOrder = (message: string) => {
+            checkoutRef.current = null;
+            setCartItemCount(0);
+            void queryClient.invalidateQueries({ queryKey: ["orders"] });
+            toast.success(message);
+            void navigate(`/orders/${order.id}`);
+        };
+        if (order.status !== "PENDING") {
+            showOrder("This order is already paid.");
             return;
         }
 
@@ -162,12 +202,7 @@ export default function CheckoutPage() {
             keyId,
             username: user?.username,
             darkMode,
-            onSuccess: () => {
-                setCartItemCount(0);
-                void queryClient.invalidateQueries({ queryKey: ["orders"] });
-                toast.success("Payment received. Your order is placed.");
-                void navigate(`/orders/${order.id}`);
-            },
+            onSuccess: () => showOrder("Payment received. Your order is placed."),
             onFailure: (message) => {
                 toast.error(message);
                 setPaying(false);
