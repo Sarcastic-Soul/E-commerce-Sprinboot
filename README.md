@@ -122,7 +122,7 @@ cd frontend && pnpm install && pnpm dev
 |---|---|
 | **Frontend** | React 19, TypeScript 7, Vite 8, TanStack Query, React Router 8, Tailwind CSS 4, Recharts, Phosphor Icons |
 | **Backend** | Java 25, Spring Boot 4.1, Spring Security, Spring Data JPA, Flyway, Bucket4j |
-| **AWS** | Lambda (SnapStart, ARM), API Gateway, CloudFront, S3, Aurora DSQL, SQS, EventBridge Scheduler, SSM Parameter Store, CloudWatch, Budgets |
+| **AWS** | Lambda (SnapStart, ARM), API Gateway, CloudFront, S3, Aurora DSQL, SQS, EventBridge Scheduler, SSM Parameter Store, CloudWatch |
 | **Payments** | Razorpay (test mode) |
 | **Testing** | JUnit 5, Mockito, Testcontainers, k6 |
 | **Delivery** | AWS SAM, GitHub Actions with OIDC (no stored AWS keys), Docker |

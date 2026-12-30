@@ -14,10 +14,7 @@ Parameters:
   AlertEmail:
     Type: String
     Default: ""
-    Description: Gets the alarms and the budget warnings. Empty means nobody does.
-  MonthlyBudgetUsd:
-    Type: Number
-    Default: 5
+    Description: Gets the alarms. Empty means nobody does.
   MaxRequestsPerSecond:
     Type: Number
     Default: 50
@@ -395,21 +392,6 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Alerts]
-
-  Budget:
-    Type: AWS::Budgets::Budget
-    Condition: HasEmail
-    Properties:
-      Budget:
-        BudgetName: !Sub "brutshop-${Stage}"
-        BudgetType: COST
-        TimeUnit: MONTHLY
-        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
-      NotificationsWithSubscribers:
-        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50 }
-          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
-        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100 }
-          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
 
 Outputs:
   Url:
