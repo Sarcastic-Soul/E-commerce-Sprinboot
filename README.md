@@ -70,7 +70,7 @@ Measured on 29 December 2026. The load tests ran against a [separate copy of the
 | Live site, warm, through CloudFront | 98 ms median (60 requests) |
 | Live site, first request to a new copy | about 1.2 s, down from 10.9 s before the move to AWS (one sample) |
 
-**The ceiling is the account, not the code.** A new AWS account may run 10 Lambda copies at once, which also caps it at 100 requests per second. At 200 per second, half the requests were turned away before they reached the app; the other half still took 53 ms. In the 500-buyer test this is why buyers had to retry: the median buyer waited 5.7 s for an answer and the slowest 38 s.
+**The ceiling in these tests was the account, not the code.** At the time the AWS account could run only 10 Lambda copies at once, which also capped it at 100 requests per second. AWS has since raised that to 1,000 copies; the tests have not been repeated. At 200 per second, half the requests were turned away before they reached the app; the other half still took 53 ms. In the 500-buyer test this is why buyers had to retry: the median buyer waited 5.7 s for an answer and the slowest 38 s.
 
 To repeat the tests: `load/up.sh`, then the [k6](https://k6.io) scripts, then `load/down.sh`.
 
@@ -84,7 +84,7 @@ To repeat the tests: `load/up.sh`, then the [k6](https://k6.io) scripts, then `l
 ## Known limits
 
 - Razorpay runs in **test mode**; no real money moves.
-- With the account limit above, a sudden crowd gets "try again" answers. Trying again is safe, but buyers wait.
+- The live API takes at most 50 requests per second, to cap the bill. A bigger crowd gets "try again" answers. Trying again is safe, but buyers wait.
 - Once a payment is recorded the whole cart is emptied, including anything added while paying.
 - The catalogue's rate limit is counted per Lambda copy, so it is loose. Login, sign-up and the Rush are counted in the database and hold across copies.
 - One region, and no staging environment.
