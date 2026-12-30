@@ -112,7 +112,7 @@ cd frontend && pnpm install && pnpm dev
 
 ## Features
 
-- **Shop**: search, filters, sorting, wishlist, reviews, coupons (try `WELCOME10`), saved addresses, order tracking and cancellation
+- **Shop**: search, filters, sorting, wishlist, reviews, "Buy now" without the cart, coupons (try `WELCOME10`), saved addresses, order tracking and cancellation
 - **Accounts**: short-lived JWTs and single-use refresh tokens in httpOnly cookies, CSRF protection, roles and ownership checked on the server
 - **Admin**: products, orders, coupons, sales charts, CSV export; restocking an item notifies everyone who wished for it
 
@@ -133,7 +133,7 @@ cd frontend && pnpm install && pnpm dev
 cd backend && mvn test
 ```
 
-Docker must be running: the integration tests start their own PostgreSQL. There are 179 tests; 20 of them race real transactions against each other (buyers, payments, expiry, cancellations, admin edits). The same 20 also run on a real Aurora DSQL cluster when `DSQL_TEST_URL` and `DSQL_TEST_TOKEN` are set.
+Docker must be running: the integration tests start their own PostgreSQL. There are 183 tests; 23 of them run whole orders on a real database, many racing each other (buyers, payments, expiry, cancellations, admin edits). The same 23 also run on a real Aurora DSQL cluster when `DSQL_TEST_URL` and `DSQL_TEST_TOKEN` are set.
 
 ## Deployment
 

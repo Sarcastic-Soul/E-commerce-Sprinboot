@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import {
     CircleNotchIcon,
@@ -30,6 +30,7 @@ import type {
     Order,
     OrderStatus,
     PlaceOrderRequest,
+    Product,
 } from "../api/types";
 
 /** Orders that can no longer be paid. */
@@ -44,27 +45,42 @@ export default function CheckoutPage() {
 
     const queryClient = useQueryClient();
 
+    // "Buy now" opens /checkout?buy=<product id>: one unit of it, and the cart stays as it is.
+    const [searchParams] = useSearchParams();
+    const buyId = Number(searchParams.get("buy")) || undefined;
+
     // Always re-read the cart and addresses when checkout opens (staleTime 0).
     const cartQuery = useQuery({
         queryKey: ["cart"],
         queryFn: async () => (await api.get<CartItem[]>(`/cart/${user?.username}`)).data || [],
-        enabled: Boolean(user?.username),
+        enabled: Boolean(user?.username) && !buyId,
         staleTime: 0,
     });
+    const productQuery = useQuery({
+        queryKey: ["products", String(buyId)],
+        queryFn: async () => (await api.get<Product>(`/product/${buyId}`)).data,
+        enabled: Boolean(buyId),
+        staleTime: 0,
+    });
+    const itemsQuery = buyId ? productQuery : cartQuery;
     const addressQuery = useQuery({
         queryKey: ["addresses"],
         queryFn: async () => (await api.get<Address[]>("/user/addresses")).data || [],
         staleTime: 0,
     });
-    const cartItems = cartQuery.data ?? [];
+    const items: Pick<CartItem, "id" | "name" | "price" | "quantity" | "imageUrl">[] = buyId
+        ? productQuery.data
+            ? [{ ...productQuery.data, quantity: 1, imageUrl: productQuery.data.imageUrl ?? "" }]
+            : []
+        : (cartQuery.data ?? []);
     const addresses = addressQuery.data ?? [];
-    const loading = cartQuery.isPending || addressQuery.isPending;
-    const queryError = cartQuery.error || addressQuery.error;
+    const loading = itemsQuery.isPending || addressQuery.isPending;
+    const queryError = itemsQuery.error || addressQuery.error;
     const error = queryError
         ? errorMessage(queryError, "Could not load checkout. Please try again.")
         : null;
     const load = () => {
-        if (cartQuery.isError) void cartQuery.refetch();
+        if (itemsQuery.isError) void itemsQuery.refetch();
         if (addressQuery.isError) void addressQuery.refetch();
     };
 
@@ -89,7 +105,7 @@ export default function CheckoutPage() {
     // One key per checkout: sending the same order again returns the first one.
     const checkoutRef = useRef<{ details: string; key: string } | null>(null);
 
-    const subtotal = cartItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+    const subtotal = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
     const discount = coupon ? Number(coupon.discount) : 0;
     const total = coupon ? Number(coupon.total) : subtotal;
 
@@ -115,7 +131,10 @@ export default function CheckoutPage() {
         setCheckingCoupon(true);
         setCouponError("");
         try {
-            const { data } = await api.post<CouponValidation>("/coupons/validate", { code });
+            const { data } = await api.post<CouponValidation>("/coupons/validate", {
+                code,
+                productId: buyId,
+            });
             setCoupon(data);
             toast.success(data.message || `Coupon ${data.code} applied`);
         } catch (err) {
@@ -135,7 +154,7 @@ export default function CheckoutPage() {
     const placeOrder = async (body: PlaceOrderRequest): Promise<Order> => {
         const details = JSON.stringify([
             body,
-            cartItems.map((i) => [i.id, i.quantity, i.price]),
+            items.map((i) => [i.id, i.quantity, i.price]),
         ]);
         const send = async () => {
             if (checkoutRef.current?.details !== details) {
@@ -177,6 +196,7 @@ export default function CheckoutPage() {
             order = await placeOrder({
                 addressId: selectedId,
                 couponCode: coupon?.code,
+                productId: buyId,
             });
             void queryClient.invalidateQueries({ queryKey: ["orders"] });
         } catch (err) {
@@ -187,7 +207,7 @@ export default function CheckoutPage() {
 
         const showOrder = (message: string) => {
             checkoutRef.current = null;
-            setCartItemCount(0);
+            if (!buyId) setCartItemCount(0);
             void queryClient.invalidateQueries({ queryKey: ["orders"] });
             toast.success(message);
             void navigate(`/orders/${order.id}`);
@@ -213,7 +233,7 @@ export default function CheckoutPage() {
     if (loading) return <LoadingState variant="page" />;
     if (error) return <ErrorState error={error} onRetry={load} />;
 
-    if (cartItems.length === 0) {
+    if (items.length === 0) {
         return (
             <div className="max-w-5xl mx-auto">
                 <PageHeader title="CHECKOUT" />
@@ -310,10 +330,10 @@ export default function CheckoutPage() {
                     {/* Items */}
                     <section className={`${panel(darkMode)} p-5 sm:p-6`} aria-labelledby="items-heading">
                         <h2 id="items-heading" className="text-2xl font-black mb-4">
-                            2. ITEMS ({cartItems.reduce((n, i) => n + i.quantity, 0)})
+                            2. ITEMS ({items.reduce((n, i) => n + i.quantity, 0)})
                         </h2>
                         <ul className="divide-y-2 divide-black">
-                            {cartItems.map((item) => (
+                            {items.map((item) => (
                                 <li key={item.id} className="flex gap-4 py-3 first:pt-0 last:pb-0">
                                     <img
                                         src={productImage(item.imageUrl, 160)}

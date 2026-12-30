@@ -446,6 +446,57 @@ abstract class OrderFlowScenarios {
         assertThat(calledInsideTransaction).isFalse();
     }
 
+    // ---------- buy now ----------
+
+    @Test
+    void buyNowOrdersOneUnitOfThatProductAndLeavesTheCartAlone() {
+        Product inCart = product(5);
+        Product wanted = product(5);
+        Buyer buyer = buyer(3, inCart);
+        buyer.request().setProductId(wanted.getId());
+
+        OrderResponse order = place(buyer);
+        jobRunner.run(Job.payment(order.razorpayOrderId(), "pay_" + order.id()));
+
+        assertThat(orderStatus(order)).isEqualTo("PAID");
+        assertThat(order.totalAmount()).isEqualByComparingTo("100.00");
+        assertThat(stock(wanted)).isEqualTo(4);
+        assertThat(stock(inCart)).isEqualTo(5);
+        assertThat(cartUnits(buyer)).isEqualTo(3);
+    }
+
+    @Test
+    void payingForACartOrderStillEmptiesTheCart() {
+        Buyer buyer = buyer(2, product(5));
+
+        OrderResponse order = place(buyer);
+        jobRunner.run(Job.payment(order.razorpayOrderId(), "pay_" + order.id()));
+
+        assertThat(cartUnits(buyer)).isZero();
+    }
+
+    @Test
+    void buyNowRefusesASoldOutProductAndWorksWithAnEmptyCart() {
+        Product last = product(1);
+        Buyer first = buyer();
+        first.request().setProductId(last.getId());
+        Buyer second = buyer();
+        second.request().setProductId(last.getId());
+
+        assertThat(place(first).status()).isEqualTo(OrderStatus.PENDING);
+        assertThatThrownBy(() -> place(second)).isInstanceOf(BusinessException.class);
+        assertThat(stock(last)).isZero();
+    }
+
+    private int cartUnits(Buyer buyer) {
+        return jdbc.queryForObject(
+            "select coalesce(sum(i.quantity), 0) from cart_item i join cart c on c.id = i.cart_id" +
+                " join users u on u.id = c.user_id where u.username = ?",
+            Integer.class,
+            buyer.username()
+        );
+    }
+
     // ---------- payments reported by Razorpay ----------
 
     @Test

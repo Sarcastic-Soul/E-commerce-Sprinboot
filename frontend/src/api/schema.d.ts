@@ -939,9 +939,13 @@ export interface components {
             /** Format: int64 */
             addressId: number;
             couponCode?: string;
+            /** Format: int32 */
+            productId?: number;
         };
         CouponValidateRequest: {
             code: string;
+            /** Format: int32 */
+            productId?: number;
         };
         CouponValidationResponse: {
             code: string;

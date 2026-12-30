@@ -116,7 +116,11 @@ public class OrderService {
         String idempotencyKey
     ) {
         Cart cart = cartService.getCartByUsername(username);
-        if (cart.getItems().isEmpty()) {
+        boolean buyNow = request.getProductId() != null;
+        List<Line> lines = buyNow
+            ? List.of(new Line(findProduct(request.getProductId()), 1))
+            : cart.getItems().stream().map(i -> new Line(i.getProduct(), i.getQuantity())).toList();
+        if (lines.isEmpty()) {
             throw new BusinessException("Cart is empty");
         }
 
@@ -128,22 +132,25 @@ public class OrderService {
         order.setCreatedAt(LocalDateTime.now());
         order.setStatus(OrderStatus.PENDING);
         order.setShippingAddress(ShippingAddress.from(address));
+        if (buyNow) {
+            order.setBuyNow(true);
+        }
 
         BigDecimal subtotal = BigDecimal.ZERO;
-        for (CartItem item : cart.getItems()) {
-            Product product = item.getProduct();
+        for (Line line : lines) {
+            Product product = line.product();
             if (!product.isInShop()) {
                 throw new BusinessException(product.getName() + " is no longer available");
             }
             OrderItem orderItem = new OrderItem();
             orderItem.setOrder(order);
             orderItem.setProduct(product);
-            orderItem.setQuantity(item.getQuantity());
+            orderItem.setQuantity(line.quantity());
             orderItem.setPriceAtPurchase(product.getPrice());
             order.getItems().add(orderItem);
 
             subtotal = subtotal.add(
-                product.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()))
+                product.getPrice().multiply(BigDecimal.valueOf(line.quantity()))
             );
         }
         subtotal = subtotal.setScale(2, RoundingMode.HALF_UP);
@@ -170,6 +177,15 @@ public class OrderService {
             productRepo.markSoldOutIfEmpty(product.getId());
         }
         return OrderResponse.from(saved);
+    }
+
+    /** What is being bought: the cart's items, or the one product of a "Buy now". */
+    private record Line(Product product, int quantity) {}
+
+    private Product findProduct(int id) {
+        return productRepo
+            .findById(id)
+            .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
     }
 
     /** Keeps the first Razorpay id if two copies of one request both got one. */
@@ -254,7 +270,9 @@ public class OrderService {
             if (order.getCouponCode() != null) {
                 couponService.recordUse(order.getCouponCode());
             }
-            cartService.clearCart(order.getUser().getUsername());
+            if (!Boolean.TRUE.equals(order.getBuyNow())) {
+                cartService.clearCart(order.getUser().getUsername());
+            }
             return new Outcome<>(OrderStatus.PAID, null);
         }
 

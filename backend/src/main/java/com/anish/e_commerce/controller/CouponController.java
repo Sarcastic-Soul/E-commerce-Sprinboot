@@ -27,7 +27,9 @@ public class CouponController {
         Authentication authentication
     ) {
         return ResponseEntity.ok(
-            couponService.validateForCart(authentication.getName(), request.getCode())
+            request.getProductId() == null
+                ? couponService.validateForCart(authentication.getName(), request.getCode())
+                : couponService.validateForProduct(request.getProductId(), request.getCode())
         );
     }
 

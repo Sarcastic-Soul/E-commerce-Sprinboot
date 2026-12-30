@@ -56,6 +56,9 @@ public class Order {
     private BigDecimal discount;
     private String couponCode;
 
+    // True if the order skipped the cart ("Buy now"); null for every other order.
+    private Boolean buyNow;
+
     @Enumerated(EnumType.STRING)
     private OrderStatus status;
 

@@ -9,6 +9,7 @@ import com.anish.e_commerce.model.Coupon;
 import com.anish.e_commerce.model.Coupon.CouponType;
 import com.anish.e_commerce.repo.CartItemRepo;
 import com.anish.e_commerce.repo.CouponRepo;
+import com.anish.e_commerce.repo.ProductRepo;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
@@ -28,6 +29,7 @@ public class CouponService {
 
     private final CouponRepo couponRepo;
     private final CartItemRepo cartItemRepo;
+    private final ProductRepo productRepo;
 
     public static String normalize(String code) {
         return code == null ? null : code.trim().toUpperCase(Locale.ROOT);
@@ -45,7 +47,22 @@ public class CouponService {
             .map(i -> i.getPrice().multiply(BigDecimal.valueOf(i.getQuantity())))
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
+        return preview(code, subtotal);
+    }
 
+    /** Previews the coupon against one unit of a product, for "Buy now". */
+    @Transactional(readOnly = true)
+    public CouponValidationResponse validateForProduct(int productId, String code) {
+        BigDecimal price = productRepo
+            .findById(productId)
+            .orElseThrow(() ->
+                new ResourceNotFoundException("Product not found with id: " + productId)
+            )
+            .getPrice();
+        return preview(code, price.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    private CouponValidationResponse preview(String code, BigDecimal subtotal) {
         Coupon coupon = requireApplicable(code, subtotal);
         BigDecimal discount = discountFor(coupon, subtotal);
         return new CouponValidationResponse(

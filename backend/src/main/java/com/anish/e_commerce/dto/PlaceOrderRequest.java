@@ -10,4 +10,7 @@ public class PlaceOrderRequest {
     private Long addressId;
 
     private String couponCode;
+
+    /** Set by "Buy now": order one unit of this product and leave the cart alone. */
+    private Integer productId;
 }

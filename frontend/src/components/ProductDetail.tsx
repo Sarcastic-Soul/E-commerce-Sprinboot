@@ -5,6 +5,7 @@ import {
     ArchiveIcon,
     HeartIcon as Heart,
     CircleNotchIcon as Loader2,
+    LightningIcon,
 } from "@phosphor-icons/react";
 import { useState, useEffect } from "react";
 import api from "../api/axios";
@@ -15,7 +16,7 @@ import { toast } from "sonner";
 import { useCart } from "../context/CartContext";
 import ProductGallery from "./ProductGallery";
 import StarRating from "./StarRating";
-import { focusRing } from "../utils/ui";
+import { btn, focusRing } from "../utils/ui";
 import { categoryLabel } from "../constants/categories";
 import type { CartItem, Product, WishlistEntry } from "../api/types";
 
@@ -282,6 +283,22 @@ export default function ProductDetail({ product }: ProductDetailProps) {
                               ? "Adding..."
                               : "Add to Cart"}
                     </button>
+
+                    {product.available && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (!user) {
+                                    toast.error("Login required");
+                                    return navigate("/login");
+                                }
+                                void navigate(`/checkout?buy=${product.id}`);
+                            }}
+                            className={`${btn(darkMode, "primary")} w-full mt-5 py-3 text-lg shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]`}
+                        >
+                            <LightningIcon size={20} weight="fill" /> Buy now
+                        </button>
+                    )}
                 </div>
             </div>
 

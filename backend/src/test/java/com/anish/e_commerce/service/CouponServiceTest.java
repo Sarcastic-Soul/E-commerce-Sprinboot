@@ -10,8 +10,10 @@ import com.anish.e_commerce.dto.CouponValidationResponse;
 import com.anish.e_commerce.exception.BusinessException;
 import com.anish.e_commerce.model.Coupon;
 import com.anish.e_commerce.model.Coupon.CouponType;
+import com.anish.e_commerce.model.Product;
 import com.anish.e_commerce.repo.CartItemRepo;
 import com.anish.e_commerce.repo.CouponRepo;
+import com.anish.e_commerce.repo.ProductRepo;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -30,6 +32,9 @@ class CouponServiceTest {
 
     @Mock
     private CartItemRepo cartItemRepo;
+
+    @Mock
+    private ProductRepo productRepo;
 
     @InjectMocks
     private CouponService couponService;
@@ -146,6 +151,22 @@ class CouponServiceTest {
         assertEquals(new BigDecimal("149.98"), r.subtotal());
         assertEquals(new BigDecimal("15.00"), r.discount());
         assertEquals(new BigDecimal("134.98"), r.total());
+    }
+
+    @Test
+    void validateForProduct_UsesOneUnitAndIgnoresTheCart() {
+        Product product = new Product();
+        product.setPrice(new BigDecimal("200.00"));
+        when(productRepo.findById(7)).thenReturn(Optional.of(product));
+        when(couponRepo.findByCode("WELCOME10")).thenReturn(
+            Optional.of(coupon(CouponType.PERCENT, "10", "0"))
+        );
+
+        CouponValidationResponse r = couponService.validateForProduct(7, "welcome10");
+
+        assertEquals(new BigDecimal("200.00"), r.subtotal());
+        assertEquals(new BigDecimal("20.00"), r.discount());
+        verifyNoInteractions(cartItemRepo);
     }
 
     @Test
