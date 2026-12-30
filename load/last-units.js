@@ -12,6 +12,8 @@ const answer = new Trend("buyer_waited", true);
 
 export const options = {
     setupTimeout: "5m",
+    summaryTrendStats: ["med", "p(95)", "p(99)", "max"],
+    thresholds: { "http_req_duration{name:place}": [] },
     scenarios: { rush: { executor: "per-vu-iterations", vus: BUYERS, iterations: 1, maxDuration: "2m" } },
 };
 

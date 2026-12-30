@@ -22,9 +22,9 @@ https://github.com/user-attachments/assets/c6b2bfe3-9f72-48a7-b7c1-e48ace18b262
 
 | Promise | How it is kept | How it is checked |
 |---|---|---|
-| **No unit is sold twice** | One `UPDATE ... WHERE quantity >= ?` checks and takes the stock. The database itself also refuses to go below zero | 500 buyers after 10 units, over HTTP on AWS: 10 orders, 490 refusals |
-| **One press, one order** | Each checkout carries an idempotency key with a unique index, so a retry returns the first order | 593 retries in that same run, still 10 orders |
-| **A payment still counts if the browser closes** | Razorpay's signed webhook is queued in SQS and recorded by a worker. Reporting the same payment twice changes nothing | Every payment in the run was reported twice and recorded once |
+| **No unit is sold twice** | One `UPDATE ... WHERE quantity >= ?` checks and takes the stock. The database itself also refuses to go below zero | 500 buyers after 10 units, over HTTP on AWS, three times: 10 orders and 490 refusals each time |
+| **One press, one order** | Each checkout carries an idempotency key with a unique index, so a retry returns the first order | An earlier run with far less capacity needed 593 retries and still made 10 orders |
+| **A payment still counts if the browser closes** | Razorpay's signed webhook is queued in SQS and recorded by a worker. Reporting the same payment twice changes nothing | Every payment in those runs was reported twice and recorded once |
 | **Late money goes back** | If a payment arrives after the order expired or was cancelled, the refund is saved in the same transaction and retried until Razorpay accepts it | Integration tests race payment against expiry and cancellation |
 | **Unpaid stock comes back** | Each order sets its own 30-minute timer; an hourly sweep catches any that were missed | Integration tests |
 
@@ -60,24 +60,29 @@ Everything runs in Mumbai (`ap-south-1`) and is described in [`infra/`](infra) w
 
 ## Measured results
 
-Measured on 29 December 2026. The load tests ran against a [separate copy of the stack](load) with its own database, straight at API Gateway from a laptop in India, with a stand-in for Razorpay that answers in 150 ms.
+Measured on 30 December 2026. The tests ran against a [separate copy of the stack](load) with its own database, straight at API Gateway from a laptop in India, with a stand-in for Razorpay that answers in 150 ms.
 
 | Test | Result |
 |---|---|
-| 500 buyers, 10 units, all at once | 10 paid orders, 490 refused, 0 oversold, 0 left without an answer |
-| 8 buyers checking out back to back for 40 s | 678 paid orders (17 per second), 0 failed; placing an order took 291 ms (median), 376 ms (p95) |
-| Product list at 90 requests per second | 57 ms median, 66 ms p95, 0.2% turned away |
-| Live site, warm, through CloudFront | 98 ms median (60 requests) |
-| Live site, first request to a new copy | about 1.2 s, down from 10.9 s before the move to AWS (one sample) |
+| 500 buyers, 10 units, all at once (3 runs) | Each run: 10 paid orders, 490 refused, 0 oversold, 0 left without an answer. The median buyer waited 2.7 to 2.9 s, the slowest 8.2 s |
+| 8 buyers checking out back to back for 40 s | 733 paid orders (18 per second), 0 failed; placing an order took 282 ms (median), 337 ms (p95) |
+| 30 buyers checking out back to back for 40 s | 2,433 paid orders (61 per second), 0 failed; placing an order took 290 ms (median), 546 ms (p95) |
+| Product list at 200 requests per second | 58 ms median, 146 ms p95, 0 failed |
+| Product list at about 490 requests per second | 120 ms median, 767 ms p95, 0 failed |
+| First request to a new copy, with SnapStart | 1.1 s median, 1.4 s p95 (40 cold starts) |
+| The same without SnapStart | 20.4 s median, 24.4 s p95 (40 cold starts) |
+| Live site, warm, through CloudFront | 98 ms median (60 requests, 29 December) |
 
-**The ceiling in these tests was the account, not the code.** At the time the AWS account could run only 10 Lambda copies at once, which also capped it at 100 requests per second. AWS has since raised that to 1,000 copies; the tests have not been repeated. At 200 per second, half the requests were turned away before they reached the app; the other half still took 53 ms. In the 500-buyer test this is why buyers had to retry: the median buyer waited 5.7 s for an answer and the slowest 38 s.
+**Why 20 seconds without SnapStart.** Lambda gives a copy 10 s to start. This app needs slightly more, so AWS stops it and starts it again as part of the request. Both cold start rows are Lambda's own times for the start and the request together, without the network.
 
-To repeat the tests: `load/up.sh`, then the [k6](https://k6.io) scripts, then `load/down.sh`.
+**What more capacity changed.** On 29 December the AWS account could run only 10 Lambda copies at once. The same 500 buyers then needed 593 retries, the median buyer waited 5.7 s and the slowest 38 s. With room for 1,000 copies nobody had to retry. Part of the wait that is left is the laptop opening 500 connections at once: the order request itself took 0.7 to 1.4 s (median).
+
+To repeat the tests: `load/up.sh`, then the [k6](https://k6.io) scripts and `load/cold-start.py`, then `load/down.sh`.
 
 ## Trade-offs
 
 - **Aurora DSQL instead of a regular PostgreSQL.** It costs nothing when idle and takes a connection from every Lambda copy without a pooler. In return it has no waiting locks: when two transactions touch the same row, one fails at commit. Every write therefore runs through a small [retry helper](backend/src/main/java/com/anish/e_commerce/config/TransactionRetrier.java), and the same tests run on both databases.
-- **Spring Boot on Lambda with SnapStart.** Starting Spring takes many seconds, so AWS restores a snapshot of the started app instead (0.5 to 0.8 s). Secrets are read when that snapshot is made, so a new secret needs a new deploy.
+- **Spring Boot on Lambda with SnapStart.** Starting Spring takes over 10 s, so AWS restores a snapshot of the started app instead (0.5 to 1.1 s). Secrets are read when that snapshot is made, so a new secret needs a new deploy.
 - **One codebase, two functions.** The API and the worker are the same package with different entry points, not separate services. There is one place where an order can change state.
 - **Stock is held at checkout, not in the cart.** A full cart promises nothing, but nobody can block stock by filling one.
 
